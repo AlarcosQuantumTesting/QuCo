@@ -243,6 +243,8 @@ public class CircuitEditorService {
 
         StringBuilder initialize = new StringBuilder();
         Map<String, String> gateToFunctionMap = new HashMap<>();
+        Map<String, String> topLevelDefs = new LinkedHashMap<>();
+        List<String> errorLines = new ArrayList<>();
 
         for (Map.Entry<String, String> entry : usedGatesMapping.entrySet()) {
             String gateName = entry.getKey();
@@ -290,16 +292,64 @@ public class CircuitEditorService {
                 }
 
                 entry.setValue(adaptedCode);
-                initialize.append(adaptedCode).append("\n\n\n");
                 String funcName = extractFunctionName(adaptedCode);
-                if (funcName != null) {
-                    gateToFunctionMap.put(gateName, funcName);
-                } else {
-                    gateToFunctionMap.put(gateName, "get" + gateName);
+                if (funcName == null) {
+                    funcName = toSafeFunctionName(gateName);
                 }
+                gateToFunctionMap.put(gateName, funcName);
+                topLevelDefs.putIfAbsent(funcName, adaptedCode);
             } else {
-                initialize.append("# Error loading gate ").append(gateName).append("\n\n");
+                errorLines.add("# Error loading gate " + gateName + "\n\n");
             }
+        }
+
+        // Emitir las funciones dependientes (resueltas vía CallNode en el DSL) antes de las puertas de la cuadrícula
+        Map<String, String> availableByFuncName = buildAvailableGateDefsMap(payload);
+        Map<String, String> orderedDefs = new LinkedHashMap<>();
+
+        if (payload.getDependencyGates() != null) {
+            for (String depFn : payload.getDependencyGates()) {
+                if (depFn == null || depFn.trim().isEmpty()) {
+                    continue;
+                }
+                String key = depFn.trim();
+                String safeKey = toSafeFunctionName(key);
+                if (orderedDefs.containsKey(key) || orderedDefs.containsKey(safeKey)) {
+                    continue;
+                }
+                String depCode = topLevelDefs.containsKey(key)
+                        ? topLevelDefs.get(key)
+                        : (topLevelDefs.containsKey(safeKey) ? topLevelDefs.get(safeKey) : availableByFuncName.get(key));
+                if (depCode == null || depCode.trim().isEmpty()) {
+                    depCode = availableByFuncName.get(safeKey);
+                }
+                if (depCode != null && !depCode.trim().isEmpty()) {
+                    String canonicalFn = extractFunctionName(depCode);
+                    orderedDefs.putIfAbsent(canonicalFn != null ? canonicalFn : key, depCode.trim());
+                }
+            }
+        }
+
+        for (Map.Entry<String, String> entry : topLevelDefs.entrySet()) {
+            orderedDefs.putIfAbsent(entry.getKey(), entry.getValue());
+        }
+
+        // Saneamiento final de definiciones (parámetros duplicados/inválidos, U.get*, math.pi y aridad de llamadas)
+        Map<String, Integer> knownParamCounts = new HashMap<>();
+        for (Map.Entry<String, String> entry : orderedDefs.entrySet()) {
+            String cleaned = sanitizePythonGateDef(entry.getValue(), null);
+            entry.setValue(cleaned);
+            knownParamCounts.put(entry.getKey(), extractParamCount(cleaned));
+        }
+        for (Map.Entry<String, String> entry : orderedDefs.entrySet()) {
+            entry.setValue(sanitizePythonGateDef(entry.getValue(), knownParamCounts));
+        }
+
+        for (String defCode : orderedDefs.values()) {
+            initialize.append(defCode).append("\n\n\n");
+        }
+        for (String errLine : errorLines) {
+            initialize.append(errLine);
         }
 
         StringBuilder calculus = new StringBuilder();
@@ -422,10 +472,17 @@ public class CircuitEditorService {
             templateCode = replaceTokens(templateCode, ", initial_layout=[#QUBITS_LAYOUT#])", ")");
         }
 
+        templateCode = templateCode.replaceAll("(?m)^from\\s+math\\s+import\\s+pi\\s*$", "import math");
         templateCode = replaceTokens(templateCode, "#INITIALIZE#", initialize.toString());
         templateCode = replaceTokens(templateCode, "#CALCULUS#", calculus.toString());
         templateCode = replaceTokens(templateCode, "#MEASURES#", measures.toString());
         templateCode = replaceTokens(templateCode, "#SHOTS#", "1000");
+
+        if (measures.length() == 0) {
+            templateCode = templateCode.replaceAll(
+                    "'''\\s*\\r?\\n(?:#[^\\r\\n]*\\r?\\n)*\\s*for\\s+j\\s+in\\s+range\\(startQubit,\\s*qubits\\)\\s*:\\s*\\r?\\n\\s*circuit\\.measure\\(j,\\s*j\\)\\s*\\r?\\n'''",
+                    "for j in range(startQubit, qubits) :\n\tcircuit.measure(j, j)");
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("CODE", templateCode);
@@ -446,8 +503,8 @@ public class CircuitEditorService {
         }
         for (Map.Entry<String, String> entry : gateToFunctionMap.entrySet()) {
             String key = entry.getKey();
-            if (key.equalsIgnoreCase(gateName) || 
-                key.replace(" ", "_").equalsIgnoreCase(gateName.replace(" ", "_"))) {
+            if (key.equalsIgnoreCase(gateName) ||
+                    key.replace(" ", "_").equalsIgnoreCase(gateName.replace(" ", "_"))) {
                 return entry.getValue();
             }
         }
@@ -455,7 +512,8 @@ public class CircuitEditorService {
     }
 
     private String extractFunctionName(String code) {
-        if (code == null) return null;
+        if (code == null)
+            return null;
         Pattern pattern = Pattern.compile("def\\s+([^\\(\\s]+)\\s*\\(");
         Matcher matcher = pattern.matcher(code);
         if (matcher.find()) {
@@ -464,13 +522,145 @@ public class CircuitEditorService {
         return null;
     }
 
+    private String toSafeFunctionName(String gateName) {
+        if (gateName == null || gateName.isEmpty())
+            return "getGate";
+        String sanitized = gateName.replaceAll("[^a-zA-Z0-9_]", "_");
+        if (sanitized.startsWith("get")) {
+            return sanitized;
+        }
+        return "get" + (sanitized.equals("0") ? "Subcircuito_0" : sanitized);
+    }
+
+    private Map<String, String> buildAvailableGateDefsMap(CircuitEditorPayload payload) {
+        Map<String, String> map = new LinkedHashMap<>();
+
+        // 1. Prioridad: puertas almacenadas en la base de datos (QiskitCodeDao)
+        List<QiskitCode> allDbGates = this.qiskitCodeDao.findAll();
+        if (allDbGates != null) {
+            for (QiskitCode qc : allDbGates) {
+                if (qc == null || qc.getCode() == null || qc.getCode().trim().isEmpty())
+                    continue;
+                String trimmed = qc.getCode().trim();
+                String fn = extractFunctionName(trimmed);
+                if (fn != null) {
+                    map.putIfAbsent(fn, trimmed);
+                }
+                if (qc.getName() != null && !qc.getName().isEmpty()) {
+                    map.putIfAbsent(qc.getName(), trimmed);
+                    map.putIfAbsent(toSafeFunctionName(qc.getName()), trimmed);
+                }
+            }
+        }
+
+        // 2. Respaldo para puertas temporales o aún no persistidas enviadas en el payload
+        if (payload != null && payload.getGateCodes() != null) {
+            for (Map.Entry<String, String> entry : payload.getGateCodes().entrySet()) {
+                String code = entry.getValue();
+                if (code == null || code.trim().isEmpty())
+                    continue;
+                String trimmed = code.trim();
+                String fn = extractFunctionName(trimmed);
+                if (fn != null) {
+                    map.putIfAbsent(fn, trimmed);
+                }
+                if (entry.getKey() != null && !entry.getKey().isEmpty()) {
+                    map.putIfAbsent(entry.getKey(), trimmed);
+                    map.putIfAbsent(toSafeFunctionName(entry.getKey()), trimmed);
+                }
+            }
+        }
+
+        return map;
+    }
+
+    private int extractParamCount(String code) {
+        if (code == null) return 0;
+        Matcher m = Pattern.compile("def\\s+[^\\(\\s]+\\s*\\(([^)]*)\\)").matcher(code);
+        if (!m.find()) return 0;
+        String params = m.group(1).trim();
+        if (params.isEmpty()) return 0;
+        int count = 0;
+        for (String p : params.split(",(?![^\\[]*\\])")) {
+            if (!p.trim().isEmpty()) count++;
+        }
+        return count;
+    }
+
+    private String sanitizePythonGateDef(String code, Map<String, Integer> knownParamCounts) {
+        if (code == null) return "";
+        String result = code.trim();
+
+        // 1. Limpiar parámetros duplicados o inválidos en def (ej: n = 2 duplicado o n - 1 = 2)
+        Pattern defPattern = Pattern.compile("(?m)^(def\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\()([^)]*)(\\)\\s*:)");
+        Matcher defMatcher = defPattern.matcher(result);
+        if (defMatcher.find()) {
+            String paramsStr = defMatcher.group(2);
+            Set<String> seen = new HashSet<>();
+            List<String> validParts = new ArrayList<>();
+            for (String rawPart : paramsStr.split(",(?![^\\[]*\\])")) {
+                String part = rawPart.trim();
+                if (part.isEmpty()) continue;
+                String paramName = part.split("=")[0].trim();
+                if (!paramName.matches("^[A-Za-z_][A-Za-z0-9_]*$")) continue;
+                if (seen.contains(paramName)) continue;
+                seen.add(paramName);
+                validParts.add(part);
+            }
+            String replacement = defMatcher.group(1) + String.join(", ", validParts) + defMatcher.group(3);
+            result = defMatcher.replaceFirst(Matcher.quoteReplacement(replacement));
+        }
+
+        // 2. Corregir llamadas erróneas tipo U.getMCP_p(...) -> U.append(getMCP_p(n), list(range(n)))
+        result = result.replaceAll("(?m)^([ \\t]*)(U|qc)\\.(get[A-Za-z0-9_]+)\\s*\\([^)]*\\)\\s*$", "$1$2.append($3(n), list(range(n)))");
+
+        // 3. Corregir U.append(getFoo(...)) sin lista de qubits -> añadir , list(range(n))
+        result = result.replaceAll("\\b(U|qc)\\.append\\(\\s*(get[A-Za-z0-9_]+\\s*\\([^)]*\\))\\s*\\)", "$1.append($2, list(range(n)))");
+
+        // 4. Normalizar 3.141592653589793 y pi suelto a math.pi
+        result = result.replace("3.141592653589793", "math.pi");
+        result = result.replaceAll("(?<![.\\w])pi(?![\\w])", "math.pi");
+
+        // 5. Ajustar aridad de llamadas getFoo(arg1, arg2, ...) si excede los parámetros de def getFoo(...)
+        if (knownParamCounts != null && !knownParamCounts.isEmpty()) {
+            Pattern callPattern = Pattern.compile("(?<!def\\s)\\b(get[A-Za-z0-9_]+)\\s*\\(([^()]*)\\)");
+            Matcher callMatcher = callPattern.matcher(result);
+            StringBuffer sb = new StringBuffer();
+            while (callMatcher.find()) {
+                String calledFn = callMatcher.group(1);
+                String argsStr = callMatcher.group(2);
+                Integer expectedCount = knownParamCounts.get(calledFn);
+                if (expectedCount != null) {
+                    List<String> args = new ArrayList<>();
+                    if (!argsStr.trim().isEmpty()) {
+                        for (String a : argsStr.split(",(?![^\\[]*\\])")) {
+                            if (!a.trim().isEmpty()) args.add(a.trim());
+                        }
+                    }
+                    if (args.size() > expectedCount) {
+                        String trimmedCall = calledFn + "(" + String.join(", ", args.subList(0, expectedCount)) + ")";
+                        callMatcher.appendReplacement(sb, Matcher.quoteReplacement(trimmedCall));
+                        continue;
+                    }
+                }
+                callMatcher.appendReplacement(sb, Matcher.quoteReplacement(callMatcher.group(0)));
+            }
+            callMatcher.appendTail(sb);
+            result = sb.toString();
+        }
+
+        return result;
+    }
+
     private String formatPythonList(Object val) {
-        if (val == null) return "[2]";
+        if (val == null)
+            return "[2]";
         if (val instanceof List) {
             List<?> list = (List<?>) val;
             List<String> items = new ArrayList<>();
             for (Object obj : list) {
-                if (obj != null) items.add(obj.toString().trim());
+                if (obj != null)
+                    items.add(obj.toString().trim());
             }
             return "[" + String.join(", ", items) + "]";
         }

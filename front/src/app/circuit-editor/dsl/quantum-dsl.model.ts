@@ -3,7 +3,7 @@
  * Especificación de componentes y puertas genéricas cuánticas.
  */
 
-export type ASTNodeType = 'SEQUENCE' | 'REPEAT' | 'CALL' | 'ASSIGNMENT';
+export type ASTNodeType = 'SEQUENCE' | 'REPEAT' | 'CALL' | 'ASSIGNMENT' | 'IDENT';
 
 export interface ASTNode {
   type: ASTNodeType;
@@ -17,7 +17,7 @@ export interface SequenceNode extends ASTNode {
 export interface RepeatNode extends ASTNode {
   type: 'REPEAT';
   body: ASTNode;
-  count: number | string;
+  count: number | IdentNode;
 }
 
 export interface CallNode extends ASTNode {
@@ -30,6 +30,15 @@ export interface AssignmentNode extends ASTNode {
   type: 'ASSIGNMENT';
   identifier: string;
   expression: ASTNode;
+}
+
+export interface IdentNode extends ASTNode {
+  type: 'IDENT';
+  name: string;
+}
+
+export function isIdentNode(value: any): value is IdentNode {
+  return value !== null && typeof value === 'object' && value.type === 'IDENT' && typeof value.name === 'string';
 }
 
 /**
@@ -57,6 +66,7 @@ export interface InstantiatedCircuit {
   qiskitCode: string;
   modularQiskitCode?: string;
   astSummary: string;
+  variables?: string[];
 }
 
 /**

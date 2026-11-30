@@ -7,6 +7,7 @@ export const environment = {
 
   tp3Url: "http://localhost:8080/",
   qsauronUrl: "https://alarcosj.esi.uclm.es/qsauronback/",
+  qsauronFrontUrl: "https://alarcosj.esi.uclm.es/qsauron/",
   proxyAOtroUrl : "http://localhost:8000/proxyaotro/resend?url=",
   remoteRunnerUrl: "http://localhost:8081/",
   baseUrlQuirk: "https://alarcosj.esi.uclm.es/quirk#circuit"

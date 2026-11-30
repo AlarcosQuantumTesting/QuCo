@@ -292,12 +292,15 @@ export class AppComponent implements AfterViewInit, OnInit {
   passwordUsuario: string = '';
   errorLogin: string = '';
 
-  // toggleLogin() {
-  //   this.mostrarModalLogin = true;
-  // }
+  qsauronFrontUrl = (environment as any).qsauronFrontUrl || 'https://alarcosj.esi.uclm.es/qsauron/';
+
+  goToProjects() {
+    this.isUserDropdownOpen = false;
+    window.open(this.qsauronFrontUrl, '_blank');
+  }
+
   toggleLogin() {
-    //window.open(environment.qsauronUrl, '_blank');
-    window.open('https://alarcosj.esi.uclm.es/qsauron', '_blank');
+    window.open(this.qsauronFrontUrl, '_blank');
   }
 
   isLoginDisabled(): boolean {

@@ -1,9 +1,10 @@
-import { ASTNode, AssignmentNode, CallNode, GatePlacement, InstantiatedCircuit, RepeatNode, SequenceNode } from './quantum-dsl.model';
+import { ASTNode, AssignmentNode, CallNode, GatePlacement, IdentNode, InstantiatedCircuit, isIdentNode, RepeatNode, SequenceNode } from './quantum-dsl.model';
 import { QuantumDslParser } from './quantum-dsl.parser';
 
 export interface EvaluationOptions {
   expansionMode: 'EXPANDED' | 'MODULAR_BLOCKS';
   defaultQubits?: number;
+  variables?: Record<string, any>;
 }
 
 export class QuantumDslEngine {
@@ -62,6 +63,7 @@ export class QuantumDslEngine {
     const qiskitCode = this.generateInlineQiskitCode(name, qubits, columnsData);
     const modularQiskitCode = this.generateModularQiskitCode(name, qubits, ast);
     const astSummary = this.generateAstSummary(ast);
+    const variables = this.extractVariables(ast);
 
     return {
       name,
@@ -70,8 +72,129 @@ export class QuantumDslEngine {
       gates: allGates,
       qiskitCode,
       modularQiskitCode,
-      astSummary
+      astSummary,
+      variables
     };
+  }
+
+  /**
+   * Extrae los nombres de todas las variables (IdentNode) presentes en un AST.
+   */
+  public extractVariables(ast: ASTNode): string[] {
+    const vars = new Set<string>();
+
+    const collectFromValue = (val: any) => {
+      if (isIdentNode(val)) {
+        vars.add(val.name);
+      } else if (Array.isArray(val)) {
+        for (const item of val) {
+          collectFromValue(item);
+        }
+      }
+    };
+
+    const visit = (node: ASTNode) => {
+      switch (node.type) {
+        case 'IDENT': {
+          const ident = node as IdentNode;
+          vars.add(ident.name);
+          break;
+        }
+        case 'ASSIGNMENT': {
+          const assign = node as AssignmentNode;
+          visit(assign.expression);
+          break;
+        }
+        case 'SEQUENCE': {
+          const seq = node as SequenceNode;
+          for (const child of seq.children) {
+            visit(child);
+          }
+          break;
+        }
+        case 'REPEAT': {
+          const rep = node as RepeatNode;
+          visit(rep.body);
+          collectFromValue(rep.count);
+          break;
+        }
+        case 'CALL': {
+          const call = node as CallNode;
+          for (const arg of (call.args || [])) {
+            collectFromValue(arg);
+          }
+          break;
+        }
+      }
+    };
+
+    visit(ast);
+    return Array.from(vars);
+  }
+
+  /**
+   * Extrae los nombres de todas las puertas/métodos (CallNode) invocados en un AST,
+   * en orden de aparición y sin duplicados.
+   */
+  public extractCalledGates(ast: ASTNode): string[] {
+    const called = new Set<string>();
+
+    const visit = (node: ASTNode) => {
+      switch (node.type) {
+        case 'ASSIGNMENT': {
+          const assign = node as AssignmentNode;
+          visit(assign.expression);
+          break;
+        }
+        case 'SEQUENCE': {
+          const seq = node as SequenceNode;
+          for (const child of seq.children) {
+            visit(child);
+          }
+          break;
+        }
+        case 'REPEAT': {
+          const rep = node as RepeatNode;
+          visit(rep.body);
+          break;
+        }
+        case 'CALL': {
+          const call = node as CallNode;
+          if (call.name) {
+            called.add(call.name);
+          }
+          break;
+        }
+        case 'IDENT':
+        default:
+          break;
+      }
+    };
+
+    visit(ast);
+    return Array.from(called);
+  }
+
+  private resolveArgValue(arg: any, options: EvaluationOptions): any {
+    if (isIdentNode(arg)) {
+      if (options.variables && Object.prototype.hasOwnProperty.call(options.variables, arg.name)) {
+        return options.variables[arg.name];
+      }
+      return arg.name;
+    }
+    if (Array.isArray(arg)) {
+      const resolved: any[] = [];
+      for (const item of arg) {
+        const val = this.resolveArgValue(item, options);
+        if (Array.isArray(val)) {
+          resolved.push(...val);
+        } else {
+          resolved.push(val);
+        }
+      }
+      return resolved;
+    }
+    return arg;
   }
 
   private processNode(
@@ -90,7 +213,10 @@ export class QuantumDslEngine {
       }
       case 'REPEAT': {
         const repeat = node as RepeatNode;
-        const repCount = typeof repeat.count === 'number' ? repeat.count : (parseInt(repeat.count, 10) || 1);
+        const resolvedCount = this.resolveArgValue(repeat.count, options);
+        const repCount = typeof resolvedCount === 'number'
+          ? resolvedCount
+          : (parseInt(String(resolvedCount), 10) || 1);
         for (let i = 0; i < repCount; i++) {
           this.processNode(repeat.body, columnsData, options, onQubitsDetected);
         }
@@ -101,6 +227,7 @@ export class QuantumDslEngine {
         this.instantiateCall(call, columnsData, options, onQubitsDetected);
         break;
       }
+      case 'IDENT':
       default:
         break;
     }
@@ -113,7 +240,7 @@ export class QuantumDslEngine {
     onQubitsDetected: (q: number) => void
   ) {
     const fn = call.name.toLowerCase();
-    const args = call.args;
+    const args = (call.args || []).map(arg => this.resolveArgValue(arg, options));
 
     // Detectar número de cúbits del primer parámetro si es número
     const n = typeof args[0] === 'number' ? args[0] : (options.defaultQubits || 4);
@@ -147,6 +274,425 @@ export class QuantumDslEngine {
           qubitsCount: 1,
           description: `Pauli-X gate on q[${q}]`,
           pythonCode: `qc.x(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Pauli-Y: y(n)
+    if (fn === 'y') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Y',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Pauli-Y gate on q[${q}]`,
+          pythonCode: `qc.y(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Pauli-Z: z(n)
+    if (fn === 'z') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Z',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Pauli-Z gate on q[${q}]`,
+          pythonCode: `qc.z(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Phase: s(n)
+    if (fn === 's') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'S',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `S phase gate on q[${q}]`,
+          pythonCode: `qc.s(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Adjoint Phase: sdg(n), s_dag(n), s†, s^-1
+    if (fn === 'sdg' || fn === 's_dag' || fn === 's†' || fn === 's^-1' || fn === 's⁻¹') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'S^-1',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `S^-1 adjoint phase gate on q[${q}]`,
+          pythonCode: `qc.sdg(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // T gate: t(n)
+    if (fn === 't') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'T',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `T gate on q[${q}]`,
+          pythonCode: `qc.t(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Adjoint T gate: tdg(n), t_dag(n), t†, t^-1
+    if (fn === 'tdg' || fn === 't_dag' || fn === 't†' || fn === 't^-1' || fn === 't⁻¹') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'T^-1',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `T^-1 adjoint gate on q[${q}]`,
+          pythonCode: `qc.tdg(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Square root of NOT: sx(n), root_x(n), √x, x^½
+    if (fn === 'sx' || fn === 'root_x' || fn === '√x' || fn === 'x^½' || fn === 'x^1/2') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'X^½',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `X^½ (Quarter turn X) gate on q[${q}]`,
+          pythonCode: `qc.sx(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Adjoint square root of NOT: sxdg(n), root_x_dag, √x†, x^-½
+    if (fn === 'sxdg' || fn === 'root_x_dag' || fn === '√x†' || fn === 'x^-½' || fn === 'x^-1/2') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'X^-½',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `X^-½ (Adjoint quarter turn X) gate on q[${q}]`,
+          pythonCode: `qc.sxdg(${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Square root of Y: sy(n), root_y, √y, y^½
+    if (fn === 'sy' || fn === 'root_y' || fn === '√y' || fn === 'y^½' || fn === 'y^1/2') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Y^½',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Y^½ (Quarter turn Y) gate on q[${q}]`,
+          pythonCode: `qc.ry(np.pi / 2, ${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Adjoint square root of Y: sydg(n), root_y_dag, √y†, y^-½
+    if (fn === 'sydg' || fn === 'root_y_dag' || fn === '√y†' || fn === 'y^-½' || fn === 'y^-1/2') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Y^-½',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Y^-½ (Adjoint quarter turn Y) gate on q[${q}]`,
+          pythonCode: `qc.ry(-np.pi / 2, ${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Eighth turn X (X^¼): x^¼, x^1/4, xquarter
+    if (fn === 'x^¼' || fn === 'x^1/4' || fn === 'xquarter') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'X^¼',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `X^¼ (Eighth turn X) gate on q[${q}]`,
+          pythonCode: `qc.rx(np.pi / 4, ${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Adjoint eighth turn X (X^-¼): x^-¼, x^-1/4, xquarterdag
+    if (fn === 'x^-¼' || fn === 'x^-1/4' || fn === 'xquarterdag') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'X^-¼',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `X^-¼ (Adjoint eighth turn X) gate on q[${q}]`,
+          pythonCode: `qc.rx(-np.pi / 4, ${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Eighth turn Y (Y^¼): y^¼, y^1/4, yquarter
+    if (fn === 'y^¼' || fn === 'y^1/4' || fn === 'yquarter') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Y^¼',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Y^¼ (Eighth turn Y) gate on q[${q}]`,
+          pythonCode: `qc.ry(np.pi / 4, ${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Adjoint eighth turn Y (Y^-¼): y^-¼, y^-1/4, yquarterdag
+    if (fn === 'y^-¼' || fn === 'y^-1/4' || fn === 'yquarterdag') {
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Y^-¼',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Y^-¼ (Adjoint eighth turn Y) gate on q[${q}]`,
+          pythonCode: `qc.ry(-np.pi / 4, ${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Swap: swap(n)
+    if (fn === 'swap') {
+      const col: GatePlacement[] = [];
+      const half = Math.floor(n / 2);
+      for (let q = 0; q < half; q++) {
+        const partner = n - 1 - q;
+        col.push({
+          name: 'Swap',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 2,
+          targetQubits: [partner],
+          description: `Swap gate between q[${q}] and q[${partner}]`,
+          pythonCode: `qc.swap(${q}, ${partner})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    // Controlled-Z: cz(n)
+    if (fn === 'cz') {
+      const col: GatePlacement[] = [];
+      const target = n - 1;
+      const controls = Array.from({ length: n - 1 }, (_, i) => i);
+      col.push({
+        name: 'CZ',
+        qubit: target,
+        columnIndex: columnsData.length,
+        qubitsCount: n,
+        targetQubits: controls,
+        description: `Controlled-Z gate with target q[${target}]`,
+        pythonCode: n === 2 ? `qc.cz(${controls[0]}, ${target})` : `qc.h(${target})\nqc.mcx(${JSON.stringify(controls)}, ${target})\nqc.h(${target})`
+      });
+      columnsData.push(col);
+      return;
+    }
+
+    // Controlled-X: cx(n)
+    if (fn === 'cx') {
+      const col: GatePlacement[] = [];
+      const target = n - 1;
+      const controls = Array.from({ length: n - 1 }, (_, i) => i);
+      col.push({
+        name: 'CX',
+        qubit: target,
+        columnIndex: columnsData.length,
+        qubitsCount: n,
+        targetQubits: controls,
+        description: `Controlled-X gate with target q[${target}]`,
+        pythonCode: n === 2 ? `qc.cx(${controls[0]}, ${target})` : `qc.mcx(${JSON.stringify(controls)}, ${target})`
+      });
+      columnsData.push(col);
+      return;
+    }
+
+    // Controlled-Y: cy(n)
+    if (fn === 'cy') {
+      const col: GatePlacement[] = [];
+      const target = n - 1;
+      const controls = Array.from({ length: n - 1 }, (_, i) => i);
+      col.push({
+        name: 'CY',
+        qubit: target,
+        columnIndex: columnsData.length,
+        qubitsCount: n,
+        targetQubits: controls,
+        description: `Controlled-Y gate with target q[${target}]`,
+        pythonCode: n === 2 ? `qc.cy(${controls[0]}, ${target})` : `qc.sdg(${target})\nqc.mcx(${JSON.stringify(controls)}, ${target})\nqc.s(${target})`
+      });
+      columnsData.push(col);
+      return;
+    }
+
+    // Controlled-Hadamard: ch(n)
+    if (fn === 'ch') {
+      const col: GatePlacement[] = [];
+      const target = n - 1;
+      const controls = Array.from({ length: n - 1 }, (_, i) => i);
+      col.push({
+        name: 'CH',
+        qubit: target,
+        columnIndex: columnsData.length,
+        qubitsCount: n,
+        targetQubits: controls,
+        description: `Controlled-Hadamard gate with target q[${target}]`,
+        pythonCode: n === 2 ? `qc.ch(${controls[0]}, ${target})` : `qc.ry(np.pi / 4, ${target})\nqc.mcx(${JSON.stringify(controls)}, ${target})\nqc.ry(-np.pi / 4, ${target})`
+      });
+      columnsData.push(col);
+      return;
+    }
+
+    // Toffoli: ccx(n)
+    if (fn === 'ccx') {
+      const col: GatePlacement[] = [];
+      const target = n - 1;
+      const controls = Array.from({ length: n - 1 }, (_, i) => i);
+      col.push({
+        name: 'CCX',
+        qubit: target,
+        columnIndex: columnsData.length,
+        qubitsCount: n,
+        targetQubits: controls,
+        description: `CCX gate with target q[${target}]`,
+        pythonCode: n === 3 ? `qc.ccx(${controls[0]}, ${controls[1]}, ${target})` : `qc.mcx(${JSON.stringify(controls)}, ${target})`
+      });
+      columnsData.push(col);
+      return;
+    }
+
+    // Fredkin: cswap(n)
+    if (fn === 'cswap') {
+      const col: GatePlacement[] = [];
+      const target1 = n - 2;
+      const target2 = n - 1;
+      const controls = Array.from({ length: n - 2 }, (_, i) => i);
+      col.push({
+        name: 'CSwap',
+        qubit: target1,
+        columnIndex: columnsData.length,
+        qubitsCount: n,
+        targetQubits: [...controls, target2],
+        description: `CSwap gate swapping q[${target1}] and q[${target2}]`,
+        pythonCode: n === 3 ? `qc.cswap(0, 1, 2)` : `qc.cx(${target2}, ${target1})\nqc.mcx(${JSON.stringify(controls.concat([target1]))}, ${target2})\nqc.cx(${target2}, ${target1})`
+      });
+      columnsData.push(col);
+      return;
+    }
+
+    // Rotations: rx(n, alpha), ry(n, alpha), rz(n, alpha)
+    if (fn === 'rx') {
+      const alpha = args[1] !== undefined ? args[1] : 'np.pi / 2';
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Rx',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Rx rotation on q[${q}]`,
+          pythonCode: `qc.rx(${alpha}, ${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    if (fn === 'ry') {
+      const alpha = args[1] !== undefined ? args[1] : 'np.pi / 2';
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Ry',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Ry rotation on q[${q}]`,
+          pythonCode: `qc.ry(${alpha}, ${q})`
+        });
+      }
+      columnsData.push(col);
+      return;
+    }
+
+    if (fn === 'rz') {
+      const alpha = args[1] !== undefined ? args[1] : 'np.pi / 2';
+      const col: GatePlacement[] = [];
+      for (let q = 0; q < n; q++) {
+        col.push({
+          name: 'Rz',
+          qubit: q,
+          columnIndex: columnsData.length,
+          qubitsCount: 1,
+          description: `Rz rotation on q[${q}]`,
+          pythonCode: `qc.rz(${alpha}, ${q})`
         });
       }
       columnsData.push(col);
@@ -293,13 +839,16 @@ export class QuantumDslEngine {
 
     // 8. g(n, [values]): Circuito Grover completo genérico (Sección 6.1)
     if (fn === 'g' || fn === 'grover') {
-      let values: number[] = [2, 7];
+      let values: number[] = [];
       if (Array.isArray(args[1])) {
-        values = args[1];
+        values = args[1]
+          .map((v: any) => typeof v === 'number' ? v : parseInt(v, 10))
+          .filter((v: number) => !isNaN(v));
       } else if (typeof args[1] === 'number') {
         values = [args[1]];
         if (typeof args[2] === 'number') values.push(args[2]);
       }
+      if (values.length === 0) values = [2, 7];
 
       // Calcular iteraciones óptimas de Grover: round(pi / 4 * sqrt(2^n / M))
       const mCount = Math.max(1, values.length);
@@ -439,7 +988,97 @@ export class QuantumDslEngine {
   }
 
   /**
+   * Mapea el nombre de una compuerta básica o genérica a su nombre de función Python canonizado en QuCo
+   */
+  public getSafeFunctionName(name: string): string {
+    const raw = (name || '').trim();
+    const map: { [key: string]: string } = {
+      'H': 'getH',
+      'X': 'getX',
+      'Y': 'getY',
+      'Z': 'getZ',
+      'Swap': 'getSwap',
+      'S': 'getS',
+      'S^-1': 'getSdg',
+      'S⁻¹': 'getSdg',
+      'S†': 'getSdg',
+      'sdg': 'getSdg',
+      's_dag': 'getSdg',
+      'T': 'getT',
+      'T^-1': 'getTdg',
+      'T⁻¹': 'getTdg',
+      'T†': 'getTdg',
+      'tdg': 'getTdg',
+      't_dag': 'getTdg',
+      'X^½': 'getSX',
+      'X^1/2': 'getSX',
+      'sx': 'getSX',
+      'root_x': 'getSX',
+      '√X': 'getSX',
+      '√x': 'getSX',
+      'X^-½': 'getSXdg',
+      'X^-1/2': 'getSXdg',
+      'sxdg': 'getSXdg',
+      'root_x_dag': 'getSXdg',
+      '√X†': 'getSXdg',
+      '√x†': 'getSXdg',
+      'Y^½': 'getSY',
+      'Y^1/2': 'getSY',
+      'sy': 'getSY',
+      'root_y': 'getSY',
+      '√Y': 'getSY',
+      '√y': 'getSY',
+      'Y^-½': 'getSYdg',
+      'Y^-1/2': 'getSYdg',
+      'sydg': 'getSYdg',
+      'root_y_dag': 'getSYdg',
+      '√Y†': 'getSYdg',
+      '√y†': 'getSYdg',
+      'X^¼': 'getXQuarter',
+      'X^1/4': 'getXQuarter',
+      'xquarter': 'getXQuarter',
+      'X^-¼': 'getXQuarterDag',
+      'X^-1/4': 'getXQuarterDag',
+      'xquarterdag': 'getXQuarterDag',
+      'Y^¼': 'getYQuarter',
+      'Y^1/4': 'getYQuarter',
+      'yquarter': 'getYQuarter',
+      'Y^-¼': 'getYQuarterDag',
+      'Y^-1/4': 'getYQuarterDag',
+      'yquarterdag': 'getYQuarterDag',
+      'CZ': 'getCZ',
+      'CX': 'getCX',
+      'CY': 'getCY',
+      'CH': 'getCH',
+      'CCX': 'getCCX',
+      'CSwap': 'getCSwap',
+      'Rx': 'getRx',
+      'Ry': 'getRy',
+      'Rz': 'getRz',
+      'Oracle': 'getOracle',
+      'Diffuser': 'getDiffuser',
+      'MCP': 'getMCP',
+      'Measure': 'getMeasure',
+      'InitialH': 'getInitialH',
+      'Binary': 'getBinary',
+      'Grover': 'getGrover'
+    };
+
+    if (map[raw]) return map[raw];
+
+    // Case-insensitive lookup
+    const lower = raw.toLowerCase();
+    for (const [k, v] of Object.entries(map)) {
+      if (k.toLowerCase() === lower) return v;
+    }
+
+    const sanitized = raw.replace(/[^a-zA-Z0-9_]/g, '_');
+    return sanitized.startsWith('get') ? sanitized : ('get' + (sanitized === '0' ? 'Subcircuito_0' : sanitized));
+  }
+
+  /**
    * Genera la función Qiskit genérica y parametrizada con (n = 4, ...) para una puerta definida mediante AST
+   * invocando a las funciones correspondientes de las puertas básicas y bloques que la componen.
    */
   public generateGenericGatePythonCode(ast: ASTNode, gateName: string): string {
     const rawName = (gateName || 'CustomGate').replace(/[^a-zA-Z0-9_]/g, '_');
@@ -447,9 +1086,51 @@ export class QuantumDslEngine {
 
     const pythonLines: string[] = [];
     const detectedParams = new Set<string>();
+    const arrayParams = new Set<string>();
+
+    const registerVariable = (name: string, isArrayParam: boolean = false) => {
+      if (!name || name === 'n' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return;
+      detectedParams.add(name);
+      if (isArrayParam) {
+        arrayParams.add(name);
+      }
+    };
+
+    const formatArg = (arg: any): string => {
+      if (isIdentNode(arg)) {
+        registerVariable(arg.name);
+        return arg.name;
+      }
+      if (Array.isArray(arg)) {
+        if (arg.length === 1 && isIdentNode(arg[0])) {
+          registerVariable(arg[0].name, true);
+          return arg[0].name;
+        }
+        return `[${arg.map(item => formatArg(item)).join(', ')}]`;
+      }
+      if (typeof arg === 'number') {
+        if (arg === Math.PI) return 'math.pi';
+        return String(arg);
+      }
+      if (typeof arg === 'boolean') {
+        return arg ? 'True' : 'False';
+      }
+      if (typeof arg === 'string') {
+        if (/^[a-zA-Z0-9_\s+\-*/()]+$/.test(arg) && /[+\-*/]/.test(arg) && arg.trim() !== '+' && arg.trim() !== '-') {
+          return arg;
+        }
+        return `'${arg}'`;
+      }
+      return String(arg);
+    };
 
     const traverse = (node: ASTNode, indent: string = '\t') => {
       switch (node.type) {
+        case 'IDENT': {
+          const ident = node as IdentNode;
+          registerVariable(ident.name);
+          break;
+        }
         case 'ASSIGNMENT': {
           const assign = node as AssignmentNode;
           traverse(assign.expression, indent);
@@ -464,79 +1145,48 @@ export class QuantumDslEngine {
         }
         case 'REPEAT': {
           const rep = node as RepeatNode;
-          if (typeof rep.count === 'string' && isNaN(Number(rep.count))) {
-            detectedParams.add(rep.count);
-            pythonLines.push(`${indent}for _ in range(${rep.count}):`);
+          let countExpr: string;
+          if (isIdentNode(rep.count)) {
+            registerVariable(rep.count.name);
+            countExpr = rep.count.name;
           } else {
-            pythonLines.push(`${indent}for _ in range(${rep.count}):`);
+            countExpr = String(rep.count);
           }
+          pythonLines.push(`${indent}for _ in range(${countExpr}):`);
           traverse(rep.body, indent + '\t');
           break;
         }
         case 'CALL': {
           const call = node as CallNode;
-          const fn = call.name.toLowerCase();
-          const args = call.args;
+          const fnLower = call.name.toLowerCase();
+          const args = call.args || [];
 
-          if (fn === 'h') {
-            pythonLines.push(`${indent}for i in range(n): U.h(i)`);
-          } else if (fn === 'x') {
-            pythonLines.push(`${indent}for i in range(n): U.x(i)`);
-          } else if (fn === 'binary') {
-            const mArg = args[1] !== undefined ? args[1] : 'm';
-            if (typeof mArg === 'string' && isNaN(Number(mArg))) {
-              detectedParams.add(mArg);
-            }
-            pythonLines.push(`${indent}for i in range(n):`);
-            pythonLines.push(`${indent}\tif ((int(${mArg}) >> i) & 1) == 0: U.x(i)`);
-          } else if (fn === 'mcp' || fn === 'mcz') {
-            const alphaArg = args[1] !== undefined ? (args[1] === Math.PI ? 'pi' : args[1]) : 'pi';
-            const targetArg = args[2] !== undefined ? args[2] : 'n - 1';
-            pythonLines.push(`${indent}target = ${targetArg}`);
-            pythonLines.push(`${indent}controls = [i for i in range(n) if i != target]`);
-            pythonLines.push(`${indent}U.mcp(${alphaArg}, controls, target)`);
-          } else if (fn === 'm' || fn === 'measure') {
-            const orderArg = args[1] === '-' ? '-' : '+';
-            if (orderArg === '+') {
-              pythonLines.push(`${indent}for i in range(n): U.measure(i, i)`);
-            } else {
-              pythonLines.push(`${indent}for i in range(n): U.measure(i, n - i - 1)`);
-            }
-          } else if (fn === 'o' || fn === 'oracle') {
-            const aArg = args[1] !== undefined ? args[1] : 'a';
-            if (typeof aArg === 'string' && isNaN(Number(aArg))) {
-              detectedParams.add(aArg.replace(/[\[\]]/g, ''));
-            } else if (Array.isArray(aArg)) {
-              if (aArg.length === 1 && typeof aArg[0] === 'string' && isNaN(Number(aArg[0]))) {
-                detectedParams.add(aArg[0]);
-              } else {
-                detectedParams.add('a');
-              }
-            } else {
-              detectedParams.add('a');
-            }
-            pythonLines.push(`${indent}targets = a if isinstance(a, list) else [a]`);
-            pythonLines.push(`${indent}target = n - 1`);
-            pythonLines.push(`${indent}controls = [i for i in range(n) if i != target]`);
-            pythonLines.push(`${indent}for m in targets:`);
-            pythonLines.push(`${indent}\tfor i in range(n):`);
-            pythonLines.push(`${indent}\t\tif ((m >> i) & 1) == 0: U.x(i)`);
-            pythonLines.push(`${indent}\tU.mcp(pi, controls, target)`);
-            pythonLines.push(`${indent}\tfor i in range(n):`);
-            pythonLines.push(`${indent}\t\tif ((m >> i) & 1) == 0: U.x(i)`);
-          } else if (fn === 'd' || fn === 'diffuser') {
-            pythonLines.push(`${indent}for i in range(n): U.h(i)`);
-            pythonLines.push(`${indent}for i in range(n): U.x(i)`);
-            pythonLines.push(`${indent}target = n - 1`);
-            pythonLines.push(`${indent}controls = [i for i in range(n) if i != target]`);
-            pythonLines.push(`${indent}U.mcp(pi, controls, target)`);
-            pythonLines.push(`${indent}for i in range(n): U.x(i)`);
-            pythonLines.push(`${indent}for i in range(n): U.h(i)`);
-          } else {
-            pythonLines.push(`${indent}# Custom operation: ${call.name}`);
-            pythonLines.push(`${indent}sub = get${call.name}(n)`);
-            pythonLines.push(`${indent}U.append(sub, list(range(n)))`);
+          // Detectar cúbits objetivos (por defecto variable n)
+          let qubitArg = 'n';
+          if (args.length > 0 && args[0] !== undefined && args[0] !== null) {
+            qubitArg = formatArg(args[0]);
           }
+
+          // MCP primitivo: generar directamente U.mcp(alpha, controls, target) sin wrapper redundante
+          if (fnLower === 'mcp' || fnLower === 'mcz') {
+            const alphaExpr = args.length > 1 && args[1] !== undefined ? formatArg(args[1]) : 'math.pi';
+            const targetExpr = args.length > 2 && args[2] !== undefined ? formatArg(args[2]) : `${qubitArg} - 1`;
+            pythonLines.push(`${indent}target = ${targetExpr}`);
+            pythonLines.push(`${indent}controls = [i for i in range(${qubitArg}) if i != target]`);
+            pythonLines.push(`${indent}U.mcp(${alphaExpr}, controls, target)`);
+            break;
+          }
+
+          const targetFn = this.getSafeFunctionName(call.name);
+          const callArgs: string[] = [qubitArg];
+
+          if (args.length > 1) {
+            for (let k = 1; k < args.length; k++) {
+              callArgs.push(formatArg(args[k]));
+            }
+          }
+
+          pythonLines.push(`${indent}U.append(${targetFn}(${callArgs.join(', ')}), list(range(${qubitArg})))`);
           break;
         }
       }
@@ -548,14 +1198,13 @@ export class QuantumDslEngine {
     const orderedStandardKeys = ['a', 'm', 'k'];
     for (const key of orderedStandardKeys) {
       if (detectedParams.has(key)) {
-        if (key === 'a') paramList.push('a = [2]');
-        else if (key === 'm') paramList.push('m = 2');
-        else if (key === 'k') paramList.push('k = 2');
+        if (key === 'a' || arrayParams.has(key)) paramList.push(`${key} = [2]`);
+        else paramList.push(`${key} = 2`);
       }
     }
     for (const p of detectedParams) {
       if (!orderedStandardKeys.includes(p)) {
-        paramList.push(`${p} = 2`);
+        paramList.push(arrayParams.has(p) ? `${p} = [2]` : `${p} = 2`);
       }
     }
 
@@ -630,6 +1279,19 @@ export class QuantumDslEngine {
     const ops: string[] = [];
     let i = 0;
 
+    const reverseMap: { [key: string]: string } = {
+      'Sdg': 'S^-1',
+      'Tdg': 'T^-1',
+      'SX': 'X^½',
+      'SXdg': 'X^-½',
+      'SY': 'Y^½',
+      'SYdg': 'Y^-½',
+      'XQuarter': 'X^¼',
+      'XQuarterDag': 'X^-¼',
+      'YQuarter': 'Y^¼',
+      'YQuarterDag': 'Y^-¼'
+    };
+
     while (i < lines.length) {
       const line = lines[i];
       const trimmed = line.trim();
@@ -667,7 +1329,35 @@ export class QuantumDslEngine {
         continue;
       }
 
-      // 2. Oracle multi-target: targets = a if isinstance... o for m in targets:
+      // 2. Llamada append(getGateName(n, ...)) o llamada directa errónea U.getGateName(...)
+      const appendMatch = trimmed.match(/(?:\.append\s*\(\s*|(?:U|qc)\.)get([A-Za-z0-9_]+)\s*\((.*?)\)/);
+      if (appendMatch && appendMatch[1]) {
+        const rawGate = appendMatch[1];
+        const rawArgs = appendMatch[2] ? appendMatch[2].split(',').map(s => s.trim()) : [];
+        const gateLabel = reverseMap[rawGate] || rawGate;
+
+        if (gateLabel === 'Oracle') {
+          const aArg = rawArgs[1] || '[a]';
+          ops.push(`Oracle(n, ${aArg})`);
+        } else if (gateLabel === 'Binary') {
+          const mArg = rawArgs[1] || 'm';
+          ops.push(`Binary(n, ${mArg})`);
+        } else if (gateLabel === 'Grover') {
+          ops.push(`Grover(n, [a], k)`);
+        } else if (gateLabel === 'MCP') {
+          ops.push(rawArgs.length > 1 ? `MCP(${rawArgs.join(', ')})` : `MCP(${rawArgs[0] || 'n'})`);
+        } else if (gateLabel === 'Measure') {
+          ops.push(rawArgs.length > 1 ? `Measure(${rawArgs.join(', ')})` : `Measure(${rawArgs[0] || 'n'})`);
+        } else if (rawArgs.length > 1) {
+          ops.push(`${gateLabel}(${rawArgs.join(', ')})`);
+        } else {
+          ops.push(`${gateLabel}(n)`);
+        }
+        i++;
+        continue;
+      }
+
+      // 3. Oracle multi-target: targets = a if isinstance... o for m in targets:
       if (trimmed.includes('targets = a') || trimmed.includes('for m in targets:') || trimmed.includes('for m in a:')) {
         let aParam = 'a';
         if (trimmed.includes('targets =')) {
@@ -677,11 +1367,11 @@ export class QuantumDslEngine {
         while (i < lines.length && !lines[i].includes('return U.to_gate()') && !lines[i].includes('return qc')) {
           i++;
         }
-        ops.push(`O(n, [${aParam}])`);
+        ops.push(`Oracle(n, [${aParam}])`);
         continue;
       }
 
-      // 3. Binary(n, m)
+      // 4. Binary(n, m)
       if (trimmed.startsWith('b = bin(') || trimmed.startsWith('b=bin(')) {
         const binMatch = trimmed.match(/bin\(([^)]+)\)/);
         const mVal = binMatch ? binMatch[1].trim() : 'm';
@@ -693,7 +1383,7 @@ export class QuantumDslEngine {
         continue;
       }
 
-      // 3. mcp(n, alpha, target) con bloque target / controls
+      // 5. mcp(n, alpha, target) con bloque target / controls
       if (trimmed.startsWith('target =') || trimmed.startsWith('target=')) {
         const targetMatch = trimmed.match(/target\s*=\s*(.+)$/);
         let targetVal = targetMatch ? targetMatch[1].trim() : 'n - 1';
@@ -711,54 +1401,56 @@ export class QuantumDslEngine {
           }
           i++;
         }
-        ops.push(`mcp(n, ${alphaVal}, ${targetVal})`);
+        ops.push(`MCP(n, ${alphaVal}, ${targetVal})`);
         continue;
       }
 
-      // 4. Llamada directa mcp(...)
+      // 6. Llamada directa mcp(...)
       if (trimmed.includes('.mcp(')) {
         const mcpDirect = trimmed.match(/mcp\(([^,]+),\s*([^,]+),\s*([^)]+)\)/);
         if (mcpDirect) {
           const alpha = mcpDirect[1].trim();
           const tgt = mcpDirect[3].trim();
-          ops.push(`mcp(n, ${alpha}, ${tgt})`);
+          ops.push(`MCP(n, ${alpha}, ${tgt})`);
         } else {
-          ops.push(`mcp(n, pi, n-1)`);
+          ops.push(`MCP(n, pi, n-1)`);
         }
         i++;
         continue;
       }
 
-      // 5. Capa Hadamard h(n)
+      // 7. Capa Hadamard h(n)
       if (trimmed.includes('.h(i)') || trimmed.includes('.h(range(n))') || (trimmed.startsWith('for ') && trimmed.includes('.h('))) {
-        ops.push('h(n)');
+        ops.push('H(n)');
         i++;
         continue;
       }
 
-      // 6. Capa Pauli-X x(n)
+      // 8. Capa Pauli-X x(n)
       if (trimmed.includes('.x(i)') || trimmed.includes('.x(range(n))') || (trimmed.startsWith('for ') && trimmed.includes('.x('))) {
-        ops.push('x(n)');
+        ops.push('X(n)');
         i++;
         continue;
       }
 
-      // 7. Medición M(n, '+') / M(n, '-')
+      // 9. Medición M(n, '+') / M(n, '-')
       if (trimmed.includes('.measure(')) {
         if (trimmed.includes('n - i - 1') || trimmed.includes('n-i-1')) {
-          ops.push("M(n, '-')");
+          ops.push("Measure(n, '-')");
         } else {
-          ops.push("M(n, '+')");
+          ops.push("Measure(n, '+')");
         }
         i++;
         continue;
       }
 
-      // 8. Subcircuito / llamada getX(n)
+      // 10. Subcircuito / llamada getX(n)
       if (trimmed.startsWith('sub = get') || trimmed.includes('.append(get')) {
         const subMatch = trimmed.match(/get([A-Za-z0-9_]+)\(/);
         if (subMatch && subMatch[1]) {
-          ops.push(`${subMatch[1]}(n)`);
+          const rawGate = subMatch[1];
+          const gateLabel = reverseMap[rawGate] || rawGate;
+          ops.push(`${gateLabel}(n)`);
         }
         i++;
         if (i < lines.length && lines[i].trim().includes('.append(')) {
@@ -770,7 +1462,9 @@ export class QuantumDslEngine {
       if (trimmed.includes('.append(')) {
         const appMatch = trimmed.match(/\.append\(([A-Za-z0-9_]+)/);
         if (appMatch && appMatch[1] && appMatch[1] !== 'sub') {
-          ops.push(`${appMatch[1]}(n)`);
+          const rawGate = appMatch[1];
+          const gateLabel = reverseMap[rawGate] || rawGate;
+          ops.push(`${gateLabel}(n)`);
         }
         i++;
         continue;

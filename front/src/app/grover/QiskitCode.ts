@@ -5,4 +5,5 @@ export class QiskitCode {
     isGeneric : boolean = false
     lines : string[] = []
     qubits : number = 0
+    type? : string
 }

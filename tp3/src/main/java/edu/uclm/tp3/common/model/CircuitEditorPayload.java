@@ -8,6 +8,7 @@ public class CircuitEditorPayload {
     private EdCircuit circuit;
     private List<CircuitGate> gateRegistry;
     private java.util.Map<String, String> gateCodes;
+    private List<String> dependencyGates;
 
     public String getTemplateName() {
         return templateName;
@@ -47,5 +48,13 @@ public class CircuitEditorPayload {
 
     public void setGateCodes(java.util.Map<String, String> gateCodes) {
         this.gateCodes = gateCodes;
+    }
+
+    public List<String> getDependencyGates() {
+        return dependencyGates;
+    }
+
+    public void setDependencyGates(List<String> dependencyGates) {
+        this.dependencyGates = dependencyGates;
     }
 }

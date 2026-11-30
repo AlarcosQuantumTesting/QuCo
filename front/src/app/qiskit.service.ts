@@ -18,6 +18,7 @@ export class QiskitService {
     code.qubits = gate.qubits
     code.isFunction = (gate as any).isFunction ?? (gate.code.includes('def ') || (gate as any).isDslGeneric || false);
     code.isGeneric = (gate as any).isGeneric ?? (gate as any).isDslGeneric ?? false;
+    code.type = gate.type;
     return this.client.post<any>(environment.tp3Url + "qiskit/saveCode", code)
   }
 
@@ -43,6 +44,10 @@ export class QiskitService {
 
   getCustomizedGates() {
     return this.client.get<any[]>(environment.tp3Url + "qiskit/getCustomizedGates")
+  }
+
+  getBasicGates() {
+    return this.client.get<any[]>(environment.tp3Url + "qiskit/getBasicGates")
   }
 }
 

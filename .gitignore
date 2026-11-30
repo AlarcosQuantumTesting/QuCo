@@ -263,3 +263,7 @@ htmlcov/
 # IDE & OS
 .idea/
 .DS_Store
+
+# Documentation
+/docs/
+

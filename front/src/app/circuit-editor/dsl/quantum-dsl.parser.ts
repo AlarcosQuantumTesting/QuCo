@@ -1,4 +1,4 @@
-import { ASTNode, AssignmentNode, CallNode, RepeatNode, SequenceNode } from './quantum-dsl.model';
+import { ASTNode, AssignmentNode, CallNode, IdentNode, RepeatNode, SequenceNode } from './quantum-dsl.model';
 
 export type TokenType =
   | 'IDENTIFIER'
@@ -15,6 +15,7 @@ export type TokenType =
   | 'EQUALS'     // =
   | 'PLUS'       // +
   | 'MINUS'      // -
+  | 'SLASH'      // /
   | 'EOF';
 
 export interface Token {
@@ -26,7 +27,7 @@ export interface Token {
 export class QuantumDslLexer {
   private pos = 0;
 
-  constructor(private input: string) {}
+  constructor(private input: string) { }
 
   public tokenize(): Token[] {
     const tokens: Token[] = [];
@@ -40,11 +41,8 @@ export class QuantumDslLexer {
       }
 
       // Operators & delimiters
-      if (char === '·' || char === '*' || char === '•') {
+      if (char === '·' || char === '•') {
         tokens.push({ type: 'DOT', value: char, pos: this.pos++ });
-      } else if (char === '.') {
-        // Dot can be composition operator or decimal in number
-        tokens.push({ type: 'DOT', value: '.', pos: this.pos++ });
       } else if (char === '=') {
         tokens.push({ type: 'EQUALS', value: char, pos: this.pos++ });
       } else if (char === '(') {
@@ -62,19 +60,19 @@ export class QuantumDslLexer {
       } else if (char === ',') {
         tokens.push({ type: 'COMMA', value: char, pos: this.pos++ });
       } else if (char === '+') {
-        tokens.push({ type: 'PLUS', value: '+', pos: this.pos++ });
+        tokens.push({ type: 'PLUS', value: char, pos: this.pos++ });
       } else if (char === '-') {
-        tokens.push({ type: 'MINUS', value: '-', pos: this.pos++ });
-      } else if (char === "'" || char === '"') {
-        // String literal
+        tokens.push({ type: 'MINUS', value: char, pos: this.pos++ });
+      } else if (char === '/') {
+        tokens.push({ type: 'SLASH', value: char, pos: this.pos++ });
+      } else if (char === '\'' || char === '"') {
         const quote = char;
-        const start = this.pos;
-        this.pos++;
+        const start = this.pos++;
         let strVal = '';
         while (this.pos < this.input.length && this.input[this.pos] !== quote) {
           strVal += this.input[this.pos++];
         }
-        if (this.pos < this.input.length) this.pos++; // skip closing quote
+        if (this.pos < this.input.length) this.pos++;
         tokens.push({ type: 'STRING', value: strVal, pos: start });
       } else if (/[0-9]/.test(char)) {
         // Number
@@ -84,12 +82,27 @@ export class QuantumDslLexer {
           numStr += this.input[this.pos++];
         }
         tokens.push({ type: 'NUMBER', value: numStr, pos: start });
-      } else if (/[a-zA-Z_]/.test(char)) {
-        // Identifier
+      } else if (/[a-zA-Z_√]/.test(char)) {
+        // Identifier (supports quantum gate notation e.g. √X, S^-1, X^½, Y^¼, S†, S⁻¹)
         const start = this.pos;
         let idStr = '';
-        while (this.pos < this.input.length && /[a-zA-Z0-9_]/.test(this.input[this.pos])) {
-          idStr += this.input[this.pos++];
+        while (this.pos < this.input.length) {
+          const c = this.input[this.pos];
+          if (/[a-zA-Z0-9_√†]/.test(c)) {
+            idStr += this.input[this.pos++];
+          } else if (c === '^') {
+            idStr += this.input[this.pos++];
+            if (this.pos < this.input.length && (this.input[this.pos] === '-' || this.input[this.pos] === '⁻')) {
+              idStr += this.input[this.pos++];
+            }
+            while (this.pos < this.input.length && /[0-9½¼¹\.\/]/.test(this.input[this.pos])) {
+              idStr += this.input[this.pos++];
+            }
+          } else if (/[½¼⁻¹]/.test(c)) {
+            idStr += this.input[this.pos++];
+          } else {
+            break;
+          }
         }
         tokens.push({ type: 'IDENTIFIER', value: idStr, pos: start });
       } else {
@@ -151,18 +164,22 @@ export class QuantumDslParser {
   }
 
   private parseRepeatable(): ASTNode {
+
     let base = this.parsePrimary();
 
     // Check if followed by repetition `{count}`
     if (this.match('LBRACE')) {
-      let count: number | string = 1;
+      let count: number | IdentNode = 1;
       if (this.check('NUMBER')) {
         const countToken = this.advance();
         count = parseInt(countToken.value, 10);
         if (isNaN(count)) count = 1;
       } else if (this.check('IDENTIFIER')) {
         const countToken = this.advance();
-        count = countToken.value;
+        count = {
+          type: 'IDENT',
+          name: countToken.value
+        } as IdentNode;
       } else {
         throw new Error(`Expected repetition count or variable (e.g. {2} or {k}) inside { } at pos ${this.peek().pos}`);
       }
@@ -192,7 +209,7 @@ export class QuantumDslParser {
       return expr;
     }
 
-    // 3. Function call: Name(arg1, arg2, ...)
+    // 3. Function call or Gate: Name(arg1, arg2, ...) or Name() or bare Name
     if (this.match('IDENTIFIER')) {
       const name = this.previous().value;
       const args: any[] = [];
@@ -237,7 +254,12 @@ export class QuantumDslParser {
       if (val.toLowerCase() === 'pi') left = Math.PI;
       else if (val.toLowerCase() === 'true') left = true;
       else if (val.toLowerCase() === 'false') left = false;
-      else left = val;
+      else {
+        left = {
+          type: 'IDENT',
+          name: val
+        } as IdentNode;
+      }
     } else if (this.match('LBRACKET')) {
       // Array argument: [1, 2, 3]
       const items: any[] = [];
@@ -252,20 +274,27 @@ export class QuantumDslParser {
       throw new Error(`Invalid argument syntax near '${this.peek().value}'`);
     }
 
-    // Check if followed by binary operation, e.g., n - 1 or n + 1
+    // Expresiones aritméticas simples en argumentos (ej: n - 1, pi / 2)
     if (this.match('MINUS')) {
       const right = this.parseArgument();
-      if (typeof left === 'number' && typeof right === 'number') {
-        return left - right;
-      }
-      return `${left} - ${right}`;
+      const lStr = left && typeof left === 'object' && left.type === 'IDENT' ? left.name : left;
+      const rStr = right && typeof right === 'object' && right.type === 'IDENT' ? right.name : right;
+      if (typeof left === 'number' && typeof right === 'number') return left - right;
+      return `${lStr} - ${rStr}`;
     }
     if (this.match('PLUS')) {
       const right = this.parseArgument();
-      if (typeof left === 'number' && typeof right === 'number') {
-        return left + right;
-      }
-      return `${left} + ${right}`;
+      const lStr = left && typeof left === 'object' && left.type === 'IDENT' ? left.name : left;
+      const rStr = right && typeof right === 'object' && right.type === 'IDENT' ? right.name : right;
+      if (typeof left === 'number' && typeof right === 'number') return left + right;
+      return `${lStr} + ${rStr}`;
+    }
+    if (this.match('SLASH')) {
+      const right = this.parseArgument();
+      const lStr = left && typeof left === 'object' && left.type === 'IDENT' ? left.name : (left === Math.PI ? 'pi' : left);
+      const rStr = right && typeof right === 'object' && right.type === 'IDENT' ? right.name : (right === Math.PI ? 'pi' : right);
+      if (typeof left === 'number' && typeof right === 'number' && right !== 0 && left !== Math.PI) return left / right;
+      return `${lStr} / ${rStr}`;
     }
 
     return left;

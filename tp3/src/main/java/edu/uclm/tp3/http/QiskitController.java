@@ -38,6 +38,13 @@ public class QiskitController {
 		return this.qiskitCodeDao.findAll();
 	}
 
+	@GetMapping("/getBasicGates")
+	public List<QiskitCode> getBasicGates() {
+		return this.qiskitCodeDao.findAll().stream()
+			.filter(c -> "genericBasic".equalsIgnoreCase(c.getType()))
+			.toList();
+	}
+
 	@DeleteMapping("/deleteGate/{name}")
 	public void deleteGate(@PathVariable String name) {
 		try {
@@ -64,6 +71,11 @@ public class QiskitController {
 			code.setGeneric(Boolean.parseBoolean(info.get("isGeneric").toString()));
 		} else if (info.containsKey("generic")) {
 			code.setGeneric(Boolean.parseBoolean(info.get("generic").toString()));
+		}
+		if (info.containsKey("type") && info.get("type") != null) {
+			code.setType(info.get("type").toString());
+		} else {
+			code.setType(code.isGeneric() ? "generic" : "custom");
 		}
 		this.qiskitCodeDao.save(code);
 	}

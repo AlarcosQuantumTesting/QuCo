@@ -75,6 +75,8 @@ export class EdGate {
     isDslGeneric?: boolean;
     isGeneric?: boolean;
     isTemporal?: boolean;
+    isBasicGate?: boolean;
+    type?: string;
     dslType?: string;
     dslParams?: any;
     specifiedFields?: string[];
@@ -102,6 +104,8 @@ export class EdGate {
         gateCopy.isDslGeneric = this.isDslGeneric;
         gateCopy.isGeneric = this.isGeneric;
         gateCopy.isTemporal = this.isTemporal;
+        gateCopy.isBasicGate = this.isBasicGate;
+        gateCopy.type = this.type;
         gateCopy.dslType = this.dslType;
         gateCopy.dslParams = this.dslParams ? JSON.parse(JSON.stringify(this.dslParams)) : undefined;
         gateCopy.specifiedFields = this.specifiedFields ? [...this.specifiedFields] : undefined;

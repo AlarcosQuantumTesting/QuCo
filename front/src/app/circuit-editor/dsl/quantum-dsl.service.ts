@@ -161,6 +161,35 @@ export class QuantumDslService {
   }
 
   /**
+   * Extrae las variables (IdentNode) presentes en una expresión DSL
+   */
+  public extractVariables(expression: string): string[] {
+    const trimmed = (expression || '').trim();
+    if (!trimmed) return [];
+    const parser = new QuantumDslParser(trimmed);
+    const ast = parser.parse();
+    return this.engine.extractVariables(ast);
+  }
+
+  /**
+   * Extrae los nombres de las puertas/métodos (CallNode) invocados en una expresión DSL
+   */
+  public extractCalledGates(expression: string): string[] {
+    const trimmed = (expression || '').trim();
+    if (!trimmed) return [];
+    const parser = new QuantumDslParser(trimmed);
+    const ast = parser.parse();
+    return this.engine.extractCalledGates(ast);
+  }
+
+  /**
+   * Mapea el nombre de una puerta (CallNode.name) al nombre de su función Python (ej: Hp -> getHp)
+   */
+  public getSafeFunctionName(name: string): string {
+    return this.engine.getSafeFunctionName(name);
+  }
+
+  /**
    * Decompila código Python/Qiskit de una compuerta genérica a su expresión DSL equivalente
    */
   public decompilePythonToDsl(pythonCode: string): { expression: string; gateName: string } {

@@ -15,6 +15,8 @@ public class QiskitCode {
     private String code;
     private Integer qubits;
     private boolean isGeneric;
+    @Column(length = 50)
+    private String type;
     
     public String getName() {
         return name;
@@ -34,6 +36,9 @@ public class QiskitCode {
     public boolean getIsGeneric() {
         return isGeneric;
     }
+    public String getType() {
+        return type;
+    }
     public void setName(String name) {
         this.name = name;
     }
@@ -51,6 +56,9 @@ public class QiskitCode {
     }
     public void setIsGeneric(boolean isGeneric) {
         this.isGeneric = isGeneric;
+    }
+    public void setType(String type) {
+        this.type = type;
     }
 
     public Integer getQubits() {
