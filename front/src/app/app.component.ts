@@ -100,6 +100,12 @@ export class AppComponent implements AfterViewInit, OnInit {
     this.isUserDropdownOpen = !this.isUserDropdownOpen;
   }
 
+  closeUserDropdown() {
+    setTimeout(() => {
+      this.isUserDropdownOpen = false;
+    }, 0);
+  }
+
   @HostListener('document:click', ['$event'])
   onClickOutside(event: MouseEvent) {
     const clickedInside = this.el.nativeElement.querySelector('.user')?.contains(event.target);

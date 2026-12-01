@@ -1043,7 +1043,7 @@ plt.show()
         const defCode = initializeDefs.get(fnName);
         let callArgs = '';
         if (defCode) {
-          const fnDefMatch = defCode.match(/def\s+[^\(\s]+\s*\((.*?)\)/);
+          const fnDefMatch = defCode.match(/def\s+[^\(\r\n]+?\s*\((.*?)\)/);
           if (fnDefMatch && fnDefMatch[1] && fnDefMatch[1].trim().length > 0) {
             const paramsStr = fnDefMatch[1];
             const nQubits = op.qubits.length;
@@ -1129,10 +1129,18 @@ plt.show()
     return finalCode;
   }
 
+  private sanitizePythonIdentifier(rawName: string): string {
+    const cleaned = (rawName || '').trim().replace(/[^A-Za-z0-9_]/g, '_');
+    if (!cleaned || /^\d/.test(cleaned)) {
+      return 'get_' + cleaned;
+    }
+    return cleaned;
+  }
+
   extractFunctionName(code: string): string | null {
     if (!code) return null;
-    const match = code.match(/def\s+([^\\(\s]+)\s*\(/);
-    return match ? match[1].trim() : null;
+    const match = code.match(/^\s*def\s+([^\(\r\n]+?)\s*\(/m);
+    return match ? this.sanitizePythonIdentifier(match[1]) : null;
   }
 
   private findStoredGateByNameOrFn(gateName: string, fnName: string): EdGate | undefined {
@@ -1284,7 +1292,7 @@ plt.show()
   }
 
   private extractParamCount(code: string): number {
-    const match = (code || '').match(/def\s+[^\(\s]+\s*\(([^)]*)\)/);
+    const match = (code || '').match(/def\s+[^\(\r\n]+?\s*\(([^)]*)\)/);
     if (!match || !match[1].trim()) return 0;
     const parts = match[1].split(/,(?![^\[]*\])/).map(p => p.trim()).filter(Boolean);
     return parts.length;
@@ -1294,9 +1302,10 @@ plt.show()
     if (!code) return '';
     let result = code.trim();
 
-    // 1. Limpiar parámetros duplicados o inválidos en la cabecera def (ej: n = 2 duplicado o n - 1 = 2)
-    result = result.replace(/^(def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\()([^)]*)(\)\s*:)/m, (_full, prefix, _fnName, paramsStr, suffix) => {
-      if (!paramsStr.trim()) return `${prefix}${suffix}`;
+    // 1. Sanear nombre de función (espacios o caracteres inválidos) y parámetros duplicados o inválidos en def
+    result = result.replace(/^(def\s+)([^\(\r\n]+?)(\s*\()([^)]*)(\)\s*:)/m, (_full, defKw, rawFnName, _openParen, paramsStr, suffix) => {
+      const safeFnName = this.sanitizePythonIdentifier(rawFnName);
+      if (!paramsStr.trim()) return `${defKw}${safeFnName}(${suffix}`;
       const seen = new Set<string>();
       const validParts: string[] = [];
       for (const rawPart of paramsStr.split(/,(?![^\[]*\])/)) {
@@ -1308,8 +1317,23 @@ plt.show()
         seen.add(paramName);
         validParts.push(part);
       }
-      return `${prefix}${validParts.join(', ')}${suffix}`;
+      return `${defKw}${safeFnName}(${validParts.join(', ')}${suffix}`;
     });
+
+    // 1b. Reemplazar referencias heredadas a circuits[0]. / circuit. por la variable local de QuantumCircuit (ej. U.)
+    const localCircMatch = result.match(/^[ \t]*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*QuantumCircuit\s*\(/m);
+    if (localCircMatch && localCircMatch[1]) {
+      const localVar = localCircMatch[1];
+      result = result.replace(/\bcircuits\[\d+\]\./g, `${localVar}.`);
+      if (localVar !== 'circuit') {
+        result = result.replace(/\bcircuit\./g, `${localVar}.`);
+      }
+    }
+
+    // 1c. Eliminar barreras dentro de funciones que devuelven .to_gate() (Qiskit no permite 'barrier' en un Gate)
+    if (result.includes('.to_gate(')) {
+      result = result.replace(/^[ \t]*[A-Za-z_][A-Za-z0-9_]*\.barrier[ \t]*\([^)]*\)[ \t]*(?:\r?\n)?/gm, '');
+    }
 
     // 2. Corregir llamadas erróneas tipo U.getMCP_p(...) -> U.append(getMCP_p(n), list(range(n)))
     result = result.replace(/^([ \t]*)(U|qc)\.(get[A-Za-z0-9_]+)\s*\([^)]*\)\s*$/gm, '$1$2.append($3(n), list(range(n)))');
@@ -3682,7 +3706,7 @@ plt.show()
       || this.circuit?.qubits.flatMap(q => q.gates).find(g => g && (g.name === type || g.name === gateName))
       || this.selectedGenericGateForPlacement;
     if (baseGate && baseGate.code && baseGate.code.trim()) {
-      let code = baseGate.code;
+      let code = this.sanitizePythonGateDef(baseGate.code);
       const existingFn = this.extractFunctionName(code);
       if (existingFn && existingFn !== fnName && !fnName.includes(existingFn)) {
         code = code.replace(new RegExp(`def\\s+${existingFn}\\b`), `def ${fnName}`);

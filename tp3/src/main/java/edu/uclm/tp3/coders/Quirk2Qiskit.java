@@ -63,8 +63,15 @@ public class Quirk2Qiskit {
         return ssbb;
     }
 
+    private static String safeGateName(String name) {
+        if (name == null || name.trim().isEmpty()) {
+            return "Gate";
+        }
+        return name.trim().replaceAll("[^A-Za-z0-9_]", "_");
+    }
+
     private static StringBuilder getFunctionCode(QGate gate) {
-        StringBuilder sb = new StringBuilder("def get" + gate.getName() + "() :\n");
+        StringBuilder sb = new StringBuilder("def get" + safeGateName(gate.getName()) + "() :\n");
         sb.append("\tU = QuantumCircuit(" + gate.getQubits() + ", name=\"" + gate.getName() + "\")\n");
         if (gate instanceof QCircuitGate) {
             QCircuitGate qcg = (QCircuitGate) gate;
@@ -134,7 +141,7 @@ public class Quirk2Qiskit {
             } else
                 sb.append("ch(" + controlQubits + controlledQubits + ")\n");
         } else if (controlledGate instanceof QGateReference || controlledGate instanceof QCircuitGate || controlledGate instanceof QMatrixGate) {
-            sb.append("append(get" + controlledGate.getName() + "().control(" + numberOfControlQubits + "), [" + controlQubits + controlledQubits + "])\n");
+            sb.append("append(get" + safeGateName(controlledGate.getName()) + "().control(" + numberOfControlQubits + "), [" + controlQubits + controlledQubits + "])\n");
         } else 
             sb = new StringBuilder("# " + circuitName + "." + controlledGate.getName() + "(" + controlledQubits + ")     # Ojo a esta puerta controlada ******** \n");
         if (circuitName.equals("circuit"))
@@ -156,7 +163,7 @@ public class Quirk2Qiskit {
                     sb.append(getBasicGateCode("U", gateName, i));
                 startQubit = startQubit + 1;
             } else {
-                sb.append("\tU.append(get" + gateName + "(), range(" + startQubit + ", " + (startQubit + gate.getQubits()) + "))\n");
+                sb.append("\tU.append(get" + safeGateName(gateName) + "(), range(" + startQubit + ", " + (startQubit + gate.getQubits()) + "))\n");
                 startQubit = startQubit + gate.getQubits();
             } 
         }
@@ -221,7 +228,7 @@ public class Quirk2Qiskit {
             if (gate.getId()==Integer.valueOf(1))
                 startQubit++;
             else if (gate.getId().toString().startsWith("~")) {
-                sb.append("circuit.append(get" + gate.getName() + "(), range(" + startQubit + ", " + (startQubit + gate.getQubits()) + "))\n");
+                sb.append("circuit.append(get" + safeGateName(gate.getName()) + "(), range(" + startQubit + ", " + (startQubit + gate.getQubits()) + "))\n");
                 startQubit = startQubit + gate.getQubits() - 1;
             } else {
                 sb.append(getBasicGateCode("circuit", gate.getName(), startQubit));

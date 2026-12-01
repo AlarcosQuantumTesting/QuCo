@@ -85,7 +85,8 @@ export class EdGate {
         if (!name) 
             name = "XX"
         this.name = name;
-        this.code = "def " + name + "() : \n"
+        const safeFn = name.trim().replace(/[^A-Za-z0-9_]/g, '_') || 'gate';
+        this.code = "def " + (/^\d/.test(safeFn) ? 'get_' + safeFn : safeFn) + "() : \n"
             + "\tU = QuantumCircuit(" + qubits + ")\n" +
             "\t# Add code here\n" + 
             "\treturn U.to_gate()\n";

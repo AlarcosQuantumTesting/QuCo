@@ -386,7 +386,7 @@ public class CircuitEditorService {
                 if (usedGatesMapping != null && usedGatesMapping.containsKey(gateName)) {
                     String gCode = usedGatesMapping.get(gateName);
                     if (gCode != null) {
-                        Matcher matcher = Pattern.compile("def\\s+[^\\(\\s]+\\s*\\((.*?)\\)").matcher(gCode);
+                        Matcher matcher = Pattern.compile("def\\s+[^\\(\\r\\n]+?\\s*\\((.*?)\\)").matcher(gCode);
                         if (matcher.find()) {
                             String paramsStr = matcher.group(1).trim();
                             int nQubits = op.qubits.size();
@@ -514,12 +514,23 @@ public class CircuitEditorService {
     private String extractFunctionName(String code) {
         if (code == null)
             return null;
-        Pattern pattern = Pattern.compile("def\\s+([^\\(\\s]+)\\s*\\(");
+        Pattern pattern = Pattern.compile("(?m)^\\s*def\\s+([^\\(\\r\\n]+?)\\s*\\(");
         Matcher matcher = pattern.matcher(code);
         if (matcher.find()) {
-            return matcher.group(1).trim();
+            return sanitizePythonIdentifier(matcher.group(1));
         }
         return null;
+    }
+
+    private String sanitizePythonIdentifier(String rawName) {
+        if (rawName == null || rawName.trim().isEmpty()) {
+            return "getGate";
+        }
+        String sanitized = rawName.trim().replaceAll("[^A-Za-z0-9_]", "_");
+        if (sanitized.isEmpty() || Character.isDigit(sanitized.charAt(0))) {
+            sanitized = "get_" + sanitized;
+        }
+        return sanitized;
     }
 
     private String toSafeFunctionName(String gateName) {
@@ -576,7 +587,7 @@ public class CircuitEditorService {
 
     private int extractParamCount(String code) {
         if (code == null) return 0;
-        Matcher m = Pattern.compile("def\\s+[^\\(\\s]+\\s*\\(([^)]*)\\)").matcher(code);
+        Matcher m = Pattern.compile("def\\s+[^\\(\\r\\n]+?\\s*\\(([^)]*)\\)").matcher(code);
         if (!m.find()) return 0;
         String params = m.group(1).trim();
         if (params.isEmpty()) return 0;
@@ -591,11 +602,12 @@ public class CircuitEditorService {
         if (code == null) return "";
         String result = code.trim();
 
-        // 1. Limpiar parámetros duplicados o inválidos en def (ej: n = 2 duplicado o n - 1 = 2)
-        Pattern defPattern = Pattern.compile("(?m)^(def\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\()([^)]*)(\\)\\s*:)");
+        // 1. Sanear nombre de función (espacios/caracteres inválidos) y parámetros duplicados o inválidos en def
+        Pattern defPattern = Pattern.compile("(?m)^(def\\s+)([^\\(\\r\\n]+?)(\\s*\\()([^)]*)(\\)\\s*:)");
         Matcher defMatcher = defPattern.matcher(result);
         if (defMatcher.find()) {
-            String paramsStr = defMatcher.group(2);
+            String safeFnName = sanitizePythonIdentifier(defMatcher.group(2));
+            String paramsStr = defMatcher.group(4);
             Set<String> seen = new HashSet<>();
             List<String> validParts = new ArrayList<>();
             for (String rawPart : paramsStr.split(",(?![^\\[]*\\])")) {
@@ -607,8 +619,23 @@ public class CircuitEditorService {
                 seen.add(paramName);
                 validParts.add(part);
             }
-            String replacement = defMatcher.group(1) + String.join(", ", validParts) + defMatcher.group(3);
+            String replacement = defMatcher.group(1) + safeFnName + "(" + String.join(", ", validParts) + defMatcher.group(5);
             result = defMatcher.replaceFirst(Matcher.quoteReplacement(replacement));
+        }
+
+        // 1b. Reemplazar referencias heredadas a circuits[0]. / circuit. por la variable local de QuantumCircuit (ej. U.)
+        Matcher localCircMatcher = Pattern.compile("(?m)^[ \\t]*([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*QuantumCircuit\\s*\\(").matcher(result);
+        if (localCircMatcher.find()) {
+            String localVar = localCircMatcher.group(1);
+            result = result.replaceAll("\\bcircuits\\[\\d+\\]\\.", Matcher.quoteReplacement(localVar + "."));
+            if (!"circuit".equals(localVar)) {
+                result = result.replaceAll("\\bcircuit\\.", Matcher.quoteReplacement(localVar + "."));
+            }
+        }
+
+        // 1c. Eliminar barreras dentro de funciones que devuelven .to_gate() (Qiskit no permite 'barrier' en un Gate)
+        if (result.contains(".to_gate(")) {
+            result = result.replaceAll("(?m)^[ \\t]*[A-Za-z_][A-Za-z0-9_]*\\.barrier[ \\t]*\\([^)]*\\)[ \\t]*(?:\\r?\\n)?", "");
         }
 
         // 2. Corregir llamadas erróneas tipo U.getMCP_p(...) -> U.append(getMCP_p(n), list(range(n)))

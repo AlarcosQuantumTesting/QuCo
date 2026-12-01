@@ -77,14 +77,18 @@ public class NewQiskitCoder {
 	}
 
 	private String prepareCodeAsAFunction(int qubits, StringBuilder sbCalculus, String functionName) {
-		functionName = functionName.replace(" ", "_");
+		functionName = functionName.trim().replaceAll("[^A-Za-z0-9_]", "_");
+		if (functionName.isEmpty() || Character.isDigit(functionName.charAt(0))) {
+			functionName = "get_" + functionName;
+		}
 		StringBuilder function = new StringBuilder("def " + functionName + "() : \n");
 		function.append("\tU = QuantumCircuit(" + qubits + ")\n");
 		String[] lines = sbCalculus.toString().split("\n");
 		for (String line : lines) {
-			if (line.equals("circuit.barrier()"))
+			String trimmed = line.trim();
+			if (trimmed.isEmpty() || trimmed.endsWith(".barrier()"))
 				continue;
-			line = line.replace("circuit.", "U.");
+			line = line.replace("circuits[0].", "U.").replace("circuit.", "U.");
 			function.append("\t").append(line).append("\n");
 		}
 
