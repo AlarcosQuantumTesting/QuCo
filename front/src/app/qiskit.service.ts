@@ -8,46 +8,45 @@ import { EdGate } from './circuit-editor/EdCircuit';
   providedIn: 'root'
 })
 export class QiskitService {
-  constructor(private client : HttpClient) { }
+  constructor(private client: HttpClient) { }
 
   saveGate(gate: EdGate) {
-    let code = new QiskitCode()
-    code.name = gate.name!
-    code.lines = gate.code.split("\n")
-    code.description = gate.description
-    code.qubits = gate.qubits
-    code.isFunction = (gate as any).isFunction ?? (gate.code.includes('def ') || (gate as any).isDslGeneric || false);
-    code.isGeneric = (gate as any).isGeneric ?? (gate as any).isDslGeneric ?? false;
-    code.type = gate.type;
-    return this.client.post<any>(environment.tp3Url + "qiskit/saveCode", code)
+    const code = new QiskitCode();
+    code.name = gate.name!;
+    code.lines = (gate.code || '').split('\n');
+    code.description = gate.description || '';
+    code.qubits = gate.qubits || 1;
+    code.isFunction = (gate as any).isFunction ?? ((gate.code || '').includes('def ') || Boolean(gate.isDslGeneric));
+    code.isGeneric = Boolean(gate.isGeneric ?? gate.isDslGeneric ?? false);
+    code.type = gate.type || (code.isGeneric ? 'generic' : 'custom');
+    return this.client.post<any>(environment.tp3Url + 'qiskit/saveCode', code);
   }
 
   deleteFromServer(gate: EdGate) {
-    return this.client.delete<any>(environment.tp3Url + "qiskit/deleteGate/" + gate.name)
+    return this.client.delete<any>(environment.tp3Url + 'qiskit/deleteGate/' + encodeURIComponent(gate.name || ''));
   }
 
-  getQiskitMatrix(info : any) {
-    return this.client.put<any>(environment.tp3Url + "unitaryMatrix/getMatrix", info)
+  getQiskitMatrix(info: any) {
+    return this.client.put<any>(environment.tp3Url + 'unitaryMatrix/getMatrix', info);
   }
 
-  getCode(info : any) {
-    return this.client.put<any>(environment.tp3Url + "qiskit/getCode", info)
+  getCode(info: any) {
+    return this.client.put<any>(environment.tp3Url + 'qiskit/getCode', info);
   }
 
-  getCodeByName(name: string) {
-    return this.client.get<any>(`${environment.tp3Url}qiskit/getCodeByName/${name}`);
-  }
-
-  saveCode(qiskitCode : QiskitCode) {
-    return this.client.post<any>(environment.tp3Url + "qiskit/saveCode", qiskitCode)
+  saveCode(qiskitCode: QiskitCode) {
+    return this.client.post<any>(environment.tp3Url + 'qiskit/saveCode', qiskitCode);
   }
 
   getCustomizedGates() {
-    return this.client.get<any[]>(environment.tp3Url + "qiskit/getCustomizedGates")
+    return this.client.get<any[]>(environment.tp3Url + 'qiskit/getCustomizedGates');
   }
 
   getBasicGates() {
-    return this.client.get<any[]>(environment.tp3Url + "qiskit/getBasicGates")
+    return this.client.get<any[]>(environment.tp3Url + 'qiskit/getBasicGates');
+  }
+
+  getGenericGates() {
+    return this.client.get<any[]>(environment.tp3Url + 'qiskit/getGenericGates');
   }
 }
-

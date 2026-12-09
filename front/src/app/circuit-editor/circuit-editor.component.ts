@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ElementRef, ViewChild } from '@angular/core';
 import { firstValueFrom, Observable } from 'rxjs';
 import { shareReplay } from 'rxjs/operators';
 import { EdCircuit, EdGate, EdQubit } from './EdCircuit';
@@ -13,15 +13,16 @@ import { EdCircuitsService } from '../ed-circuits.service';
 import { Backend } from '../deterministic/Backend';
 import { TranspileService } from '../transpile.service';
 import { ProjectService } from '../project.service';
-import { QuantumDslService, DslPreset, DslGateTemplate } from './dsl/quantum-dsl.service';
-import { InstantiatedCircuit } from './dsl/quantum-dsl.model';
+import { QuantumDslService, DslGateTemplate } from './dsl/quantum-dsl.service';
+import { RESERVED_QUBITS_VAR } from './dsl/quantum-dsl.engine';
+import { GateParamSpec } from './dsl/quantum-dsl.model';
 
 interface QProgramExpression { name: string; expr: string; description: string; type: string; }
 interface QProgram { id: string; qubits: number; expressions: QProgramExpression[]; shots: number; generator: any; qcodes: { platform: string, code: string }[]; qCircuit: any; }
 interface ProjectListItem { id: string; name: string; type: string; }
 interface StoredProject { id: string; name: string; qProgram: any; projectNotes: any[]; }
 interface FinalPayload { circuit: any; user: { id: string }; }
-interface CircuitGate { id: string; name: string; column: number; qubits: number[]; parentQubit: number; transactionId: string; dslParams?: any; }
+interface CircuitGate { id: string; name: string; column: number; qubits: number[]; parentQubit: number; transactionId: string; dslParams?: any; isGeneric?: boolean; }
 
 @Component({
   selector: 'app-circuit-editor',
@@ -48,10 +49,6 @@ export class CircuitEditorComponent {
   Math: any = Math
 
   customizedGates: EdGate[] = [];
-  defaultGates: EdGate[] = [
-    new EdGate('M', 1),
-    new EdGate('H', 1)
-  ];
 
   basicGates: EdGate[] = [];
   basicGatesModal: boolean = false;
@@ -68,13 +65,8 @@ export class CircuitEditorComponent {
   editingTemporalGate: EdGate | null = null;
   editingTemporalGateName: string = '';
   editingTemporalGateQubits: number = 1;
-  editingTemporalGateTargets: string = '';
-  editingTemporalGateIterations: number = 2;
-  editingTemporalGatePhase: string = 'pi';
-  editingTemporalGateTargetQubit: number = 0;
-  editingTemporalGateOrder: string = '+';
-  editingTemporalGateSubValues: string = '2, 7';
-  editingTemporalGatePreviewCode: string = '';
+  editingTemporalParamSpecs: GateParamSpec[] = [];
+  editingTemporalParamValues: Record<string, any> = {};
   temporalGateToDelete: EdGate | null = null;
   showDeleteTemporalGateModal: boolean = false;
   showDeleteAllTemporalModal: boolean = false;
@@ -93,7 +85,6 @@ export class CircuitEditorComponent {
   searchQuery: string = "";
   modalCodigo: boolean = false;
   mostrarModalCrear: boolean = false;
-  gateMselected: boolean = false;
   gatesModal: boolean = false;
   showDeleteModal: boolean = false;
   deleteIndex: number = 0;
@@ -150,18 +141,21 @@ export class CircuitEditorComponent {
   dslGateToDelete?: EdGate;
   isSyncingDsl: boolean = false;
   dslGateTemplates: DslGateTemplate[] = [];
-  selectedDslTemplateId: string = 'diffuser';
-  newDslGateName: string = 'Diffuser';
-  newDslGateDesc: string = 'Grover Diffuser: D(n) = h(n) · x(n) · mcp(n, pi, n-1) · x(n) · h(n)';
-  newDslGateExpression: string = 'Diffuser = h(n) · x(n) · mcp(n, pi, n-1) · x(n) · h(n)';
+  selectedDslTemplateId: string = '';
+  newDslGateName: string = '';
+  newDslGateDesc: string = '';
+  @ViewChild('dslExprInput') dslExprInput?: ElementRef<HTMLTextAreaElement>;
+  private dslCursorStart: number | null = null;
+  private dslCursorEnd: number | null = null;
+
+  newDslGateExpression: string = '';
   newDslGateCode: string = '';
   dslCompileError: string = '';
   selectedGenericGateForPlacement?: EdGate;
-  showDslFloatingHelp: boolean = false;
   dslHelpActiveTab: 'overview' | 'template' | 'dsl' | 'code' | 'metadata' = 'overview';
   dslEditorTab: 'dsl' | 'code' = 'dsl';
   dslPaletteCategory: 'common' | 'control' | 'basic' | 'blocks' = 'common';
-  dslBasicSubCategory: 'all' | 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' = 'all';
+  dslBasicSubCategory: 'all' | 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'measurement' = 'all';
   showDslCodePreview: boolean = false;
   dslCommonFilterMode: 'most_used' | 'recent' = 'most_used';
   dslTokenUsageList: Array<{
@@ -172,26 +166,13 @@ export class CircuitEditorComponent {
     lastUsed: number;
   }> = [];
 
-  selectedDslPresetId: string = 'g_4_2_7_expanded';
-  dslExpression: string = "g_4_2_7 = h(4) · [O(4, 2) · O(4, 7) · D(4)]{3} · M(4, '+')";
-  dslExpansionMode: 'EXPANDED' | 'MODULAR_BLOCKS' = 'EXPANDED';
-  dslQubits: number = 4;
-  dslError: string = '';
-  dslCompiledCircuit?: InstantiatedCircuit;
-  dslActiveTab: 'summary' | 'qiskit_modular' | 'qiskit_inline' | 'ast' = 'summary';
-
-  // Parámetros para colocar puertas DSL en la cuadrícula
+  // Parámetros dinámicos para colocar puertas genéricas/básicas en la cuadrícula
   showDslPlacementModal: boolean = false;
   selectedDslGenericType: string = '';
   dslPlacementName: string = '';
   dslPlacementQubits: number = 4;
-  dslPlacementValue: number = 2;
-  dslPlacementTargetsInput: string = '[2]';
-  dslPlacementAlpha: string = 'pi';
-  dslPlacementTarget: number = 3;
-  dslPlacementOrder: string = '+';
-  dslPlacementIterations: number = 2;
-  dslPlacementSubValues: string = '2, 7';
+  placementParamSpecs: GateParamSpec[] = [];
+  placementParamValues: Record<string, any> = {};
 
   private readonly LOCAL_STORAGE_KEYS = {
     CIRCUIT: 'circuitEditorCircuit',
@@ -216,115 +197,149 @@ export class CircuitEditorComponent {
       circuits => {
         this.circuitNames = circuits
       });
-
-    const hGate = this.defaultGates.find(g => g.name === 'H');
-    if (hGate) {
-      hGate.description = 'Hadamard gate';
-      hGate.code = 'circuit.h(i)';
-    }
   }
 
   loadGatesFromDatabase() {
     this.qiskitService.getCustomizedGates().subscribe(
       gates => {
-        const basicPreferredOrder = [
-          'H', 'X', 'Y', 'Z', 'Swap',
-          'S', 'S^-1', 'Y^½', 'Y^-½', 'X^½', 'X^-½',
-          'T', 'T^-1', 'Y^¼', 'Y^-¼', 'X^¼', 'X^-¼',
-          'CZ', 'CX', 'CY', 'CH', 'CCX', 'CSwap',
-          'Rx', 'Ry', 'Rz'
-        ];
-        const basicLowerMap = new Set(basicPreferredOrder.map(n => n.toLowerCase()));
-        const legacyNames = new Set(['√x', '√x†', '√y', '√y†', 's†', 't†', 's⁻¹', 't⁻¹']);
+        this.basicGates = [];
+        this.dslGenericGates = [];
+        this.customizedGates = [];
 
         for (let i = 0; i < gates.length; i++) {
           const g = gates[i];
           const rawName = g.name || '';
-          const lowerName = rawName.toLowerCase();
-
-          // Purgar y omitir compuertas con nombres obsoletos que pudieran provenir de BDs sin migrar
-          if (legacyNames.has(lowerName)) {
-            this.qiskitService.deleteFromServer({ name: rawName } as any).subscribe({ error: () => {} });
-            continue;
-          }
+          if (!rawName) continue;
 
           const gateType = (g.type || '').toLowerCase();
-          const isBasic = gateType === 'genericbasic' || gateType === 'basic' || basicLowerMap.has(lowerName);
+          const isBasic = gateType === 'genericbasic' || gateType === 'basic';
 
-          // Omitir compuertas canvas por defecto (como M) excepto si es una compuerta básica registrada
-          if (!isBasic && this.defaultGates.some(dg => dg.name === rawName)) continue;
-
-          let edGate = new EdGate(rawName, g.qubits);
-          edGate.description = g.description;
-          edGate.code = g.code;
+          const edGate = new EdGate(rawName, g.qubits);
+          edGate.description = g.description || '';
+          edGate.code = g.code || '';
           edGate.isGeneric = Boolean(g.isGeneric ?? g.generic ?? g.isDslGeneric ?? false);
           (edGate as any).isFunction = g.function ?? g.isFunction;
-          edGate.type = g.type || (isBasic ? 'genericBasic' : 'custom');
+          edGate.type = g.type || (isBasic ? 'genericBasic' : (edGate.isGeneric ? 'generic' : 'custom'));
 
           if (isBasic) {
             edGate.isGeneric = true;
-            (edGate as any).isDslGeneric = true;
-            (edGate as any).dslType = rawName;
-            (edGate as any).isBasicGate = true;
+            edGate.isDslGeneric = true;
+            edGate.dslType = rawName;
+            edGate.isBasicGate = true;
             edGate.type = 'genericBasic';
-            const existingIdx = this.basicGates.findIndex(bg => bg.name === rawName);
-            if (existingIdx >= 0) {
-              this.basicGates[existingIdx] = edGate;
-            } else {
-              this.basicGates.push(edGate);
-            }
-          } else if (this.isGenericDslGate(edGate) || gateType === 'generic') {
+            this.basicGates.push(edGate);
+          } else if (gateType === 'generic' || this.isGenericDslGate(edGate)) {
             edGate.isGeneric = true;
-            (edGate as any).isDslGeneric = true;
-            (edGate as any).dslType = rawName;
+            edGate.isDslGeneric = true;
+            edGate.dslType = rawName;
             edGate.type = 'generic';
-            const existingIdx = this.dslGenericGates.findIndex(dg => dg.name === rawName);
-            if (existingIdx >= 0) {
-              this.dslGenericGates[existingIdx] = edGate;
-            } else {
-              this.dslGenericGates.push(edGate);
-            }
+            this.dslGenericGates.push(edGate);
           } else {
             edGate.type = 'custom';
-            if (!this.customizedGates.some(cg => cg.name === rawName)) {
-              this.customizedGates.push(edGate);
-            }
+            this.customizedGates.push(edGate);
           }
         }
 
-        // Ordenar basicGates con el orden didáctico preferido
+        // Ordenar basicGates por número de cúbits y alfabéticamente (sin listas hardcodeadas)
         this.basicGates.sort((a, b) => {
-          const idxA = basicPreferredOrder.indexOf(a.name || '');
-          const idxB = basicPreferredOrder.indexOf(b.name || '');
-          if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-          if (idxA !== -1) return -1;
-          if (idxB !== -1) return 1;
+          const qDiff = (a.qubits || 1) - (b.qubits || 1);
+          if (qDiff !== 0) return qDiff;
           return (a.name || '').localeCompare(b.name || '');
         });
 
-        // Ordenar dslGenericGates de forma consistente
-        const preferredOrder = ['InitialH', 'Oracle', 'Diffuser', 'MCP', 'Measure', 'Grover', '0', 'Subcircuito_0'];
-        this.dslGenericGates.sort((a, b) => {
-          const nameA = a.name || '';
-          const nameB = b.name || '';
-          const idxA = preferredOrder.indexOf(nameA);
-          const idxB = preferredOrder.indexOf(nameB);
-          if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-          if (idxA !== -1) return -1;
-          if (idxB !== -1) return 1;
-          return nameA.localeCompare(nameB);
-        });
+        // Ordenar dslGenericGates alfabéticamente
+        this.dslGenericGates.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        this.invalidateDbGatesCache();
 
-        // Asegurarse de que ninguna compuerta genérica o básica quede en customizedGates
-        this.customizedGates = this.customizedGates.filter(cg =>
-          !this.isGenericDslGate(cg) &&
-          !this.basicGates.some(bg => bg.name === cg.name)
-        );
+        // Hidratar las expresiones DSL de las puertas genéricas mediante el backend tp3
+        this.hydrateGenericGateDslExpressions();
+        if (!this.dslTokenUsageList || this.dslTokenUsageList.length <= 2) {
+          this.initDefaultDslTokenUsage();
+        }
       },
       error => {
         this.error = error?.error?.message || error?.message || 'Error loading gates from database';
       }
     );
+  }
+
+  private cachedAllDbGates: EdGate[] = [];
+  private cachedDbGatesVersion: number = -1;
+  private dbGatesVersion: number = 0;
+
+  private invalidateDbGatesCache(): void {
+    this.dbGatesVersion++;
+  }
+
+  public getAllDbGates(): EdGate[] {
+    if (this.cachedDbGatesVersion !== this.dbGatesVersion) {
+      this.cachedAllDbGates = [
+        ...(this.basicGates || []),
+        ...(this.dslGenericGates || []),
+        ...(this.customizedGates || [])
+      ];
+      this.cachedDbGatesVersion = this.dbGatesVersion;
+    }
+    return this.cachedAllDbGates;
+  }
+
+  private readonly DSL_EXPRESSIONS_STORAGE_KEY = 'quco_dsl_gate_expressions';
+
+  private loadStoredDslExpressions(): Record<string, string> {
+    try {
+      const raw = localStorage.getItem(this.DSL_EXPRESSIONS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveStoredDslExpression(gateName: string, expression: string): void {
+    if (!gateName) return;
+    try {
+      const map = this.loadStoredDslExpressions();
+      if (expression && expression.trim()) {
+        map[gateName] = expression.trim();
+      } else {
+        delete map[gateName];
+      }
+      localStorage.setItem(this.DSL_EXPRESSIONS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  get userDslTemplates(): DslGateTemplate[] {
+    return (this.dslGateTemplates || []).filter(t => t.group === 'user');
+  }
+
+  get starterDslTemplates(): DslGateTemplate[] {
+    return (this.dslGateTemplates || []).filter(t => t.group === 'starter');
+  }
+
+  hydrateGenericGateDslExpressions() {
+    if (!this.dslGenericGates || this.dslGenericGates.length === 0) return;
+    const allDbGates = this.getAllDbGates();
+    const storedMap = this.loadStoredDslExpressions();
+    for (const dg of this.dslGenericGates) {
+      const stored = dg.name ? storedMap[dg.name] : '';
+      if (stored && stored.trim()) {
+        dg.dslExpression = stored.trim();
+      } else if (dg.code) {
+        const decomp = this.dslService.decompilePythonToDsl(dg.code, allDbGates);
+        if (decomp.expression) {
+          dg.dslExpression = decomp.expression;
+        }
+      }
+    }
+    this.refreshDslTemplates();
+  }
+
+  refreshDslTemplates() {
+    this.dslGateTemplates = this.dslService.buildTemplatesFromGates(this.dslGenericGates, this.getAllDbGates());
+    if (this.dslGateTemplates.length > 0 && !this.dslGateTemplates.some(t => t.id === this.selectedDslTemplateId)) {
+      this.selectedDslTemplateId = this.dslGateTemplates[0].id;
+    }
   }
 
   ngOnInit() {
@@ -370,7 +385,7 @@ export class CircuitEditorComponent {
       this.gateRegistry = JSON.parse(savedRegistry);
     }
 
-    this.dslGateTemplates = this.dslService.gateTemplates;
+    this.refreshDslTemplates();
     localStorage.removeItem(this.LOCAL_STORAGE_KEYS.CUSTOM_GENERIC_GATES);
     this.loadTemporalGates();
     this.loadDslTokenUsage();
@@ -586,7 +601,11 @@ export class CircuitEditorComponent {
       if (column >= this.circuit!.columns) return;
 
       if (parentQubit === qubits[0]) {
-        const gateData = this.customizedGates.find(g => g.name === name) || this.basicGates?.find(g => g.name === name) || this.dslGenericGates.find(g => g.name === name) || new EdGate(name, qubits.length);
+        const gateData = this.customizedGates.find(g => g.name === name)
+          || this.basicGates?.find(g => g.name === name)
+          || this.dslGenericGates.find(g => g.name === name)
+          || this.temporalGates?.find(g => g.name === name)
+          || new EdGate(name, qubits.length);
         const gate = gateData.copy();
 
         gate.qubits = qubits.length;
@@ -596,20 +615,13 @@ export class CircuitEditorComponent {
         gate.parentQubit = undefined;
         gate.columnIndex = column;
 
-        let totalQ = qubits.length;
-        if (transactionId) {
-          const siblingRegs = this.gateRegistry.filter(r => r.transactionId === transactionId);
-          const allQs = new Set<number>();
-          for (const sr of siblingRegs) {
-            for (const q of sr.qubits || []) allQs.add(q);
-          }
-          if (allQs.size > 0) totalQ = allQs.size;
-        }
-
         if ((registration as any).dslParams) {
-          (gate as any).dslParams = JSON.parse(JSON.stringify((registration as any).dslParams));
-          (gate as any).isDslGeneric = true;
-          gate.code = this.generateDslGateCode(name, totalQ, name, (gate as any).dslParams);
+          gate.dslParams = JSON.parse(JSON.stringify((registration as any).dslParams));
+          gate.isDslGeneric = true;
+          gate.isGeneric = true;
+        }
+        if (registration.isGeneric) {
+          gate.isGeneric = true;
         }
 
         if (parentQubit < this.circuit!.qubits.length) {
@@ -639,56 +651,16 @@ export class CircuitEditorComponent {
   }
 
   generateCode(): Observable<any> {
-    if (!this.circuit)
+    if (!this.circuit) {
       return new Observable(s => s.error("No circuit"));
-
-    // Generar código limpio sincronizado con las puertas colocadas en la cuadrícula
-    this.code = this.buildCircuitQiskitCode();
-
-    const gateCodes: { [name: string]: string } = {};
-    for (const bg of this.basicGates || []) {
-      if (bg && bg.name && bg.code) {
-        gateCodes[bg.name] = bg.code;
-      }
     }
-    for (const dg of this.dslGenericGates) {
-      if (dg && dg.name && dg.code) {
-        gateCodes[dg.name] = dg.code;
-      }
-    }
+
+    // Only send codes for unsaved temporal gates (localStorage).
+    // All basic, generic, and custom gates are fetched from DB by tp3.
+    const temporalGateCodes: { [name: string]: string } = {};
     for (const tg of this.temporalGates || []) {
       if (tg && tg.name && tg.code) {
-        gateCodes[tg.name] = tg.code;
-      }
-    }
-    for (const cg of this.customizedGates) {
-      if (cg && cg.name && cg.code) {
-        gateCodes[cg.name] = cg.code;
-      }
-    }
-    for (const q of this.circuit.qubits) {
-      for (const g of q.gates) {
-        if (g && g.name && g.name !== 'I' && g.name !== '0' && g.code) {
-          gateCodes[g.name] = g.code;
-        }
-      }
-    }
-    for (const reg of this.gateRegistry || []) {
-      if (reg.name && reg.name !== 'I' && reg.name !== 'M' && reg.name !== '0') {
-        let totalQ = reg.qubits ? reg.qubits.length : 4;
-        if (reg.transactionId) {
-          const siblingRegs = this.gateRegistry.filter(r => r.transactionId === reg.transactionId);
-          const allQs = new Set<number>();
-          for (const sr of siblingRegs) {
-            for (const q of sr.qubits || []) allQs.add(q);
-          }
-          if (allQs.size > 0) totalQ = allQs.size;
-        }
-        const dslParams = reg.dslParams || {};
-        const adapted = this.generateDslGateCode(reg.name, totalQ, reg.name, dslParams);
-        if (adapted) {
-          gateCodes[reg.name] = adapted;
-        }
+        temporalGateCodes[tg.name] = tg.code;
       }
     }
 
@@ -696,671 +668,26 @@ export class CircuitEditorComponent {
       ? this.manager.selectedTemplate.fileName
       : (this.manager.templates?.find(t => t.code && t.code.includes('#INITIALIZE#'))?.fileName || 'circuit_editor.template.txt');
 
-    // Resolver dependencias transitivas usando CallNode del AST del DSL
-    const rootDefs = new Map<string, { code: string; dslExpression?: string }>();
-    const registerRootByName = (name: string, gateObj?: EdGate) => {
-      if (!name || name === 'I' || name === 'M' || name === '0' || name.toLowerCase() === 'measure') return;
-      const code = gateCodes[name] || gateObj?.code || '';
-      if (!code) return;
-      const fnName = this.extractFunctionName(code) || this.dslService.getSafeFunctionName(name);
-      if (!rootDefs.has(fnName)) {
-        const storedGate = this.findStoredGateByNameOrFn(name, fnName);
-        rootDefs.set(fnName, {
-          code: code.trim(),
-          dslExpression: (gateObj as any)?.dslExpression || (storedGate as any)?.dslExpression
-        });
-      }
-    };
-    for (const reg of this.gateRegistry || []) {
-      if (reg.name) {
-        const mainGate = this.circuit.qubits[reg.parentQubit]?.gates[reg.column];
-        registerRootByName(reg.name, mainGate);
-      }
-    }
-    for (const q of this.circuit.qubits) {
-      for (const g of q.gates) {
-        if (g && g.name && g.name !== 'I' && g.name !== '0' && g.parentQubit === undefined) {
-          registerRootByName(g.name, g);
-        }
-      }
-    }
-
-    const { orderedDefs: orderedCallNodeDefs, dependencyOrder: dependencyGates } =
-      this.resolveGateDependenciesViaCallNode(rootDefs);
-    for (const [fnName, fnCode] of orderedCallNodeDefs.entries()) {
-      if (!gateCodes[fnName]) {
-        gateCodes[fnName] = fnCode;
-      }
-    }
-
     const payload = {
       templateName: payloadTemplateName,
       qubitsConfigurationName: this.qubitsConfiguration?.name,
       circuit: this.circuit,
       gateRegistry: this.gateRegistry,
-      gateCodes: gateCodes,
-      dependencyGates: dependencyGates
+      gateCodes: temporalGateCodes
     };
 
     const obs = this.circuitsService.generateCode(payload).pipe(shareReplay(1));
     obs.subscribe({
       next: response => {
         this.responseReceived = response;
-        const backendCode: string = response?.CODE || '';
-        const hasAllCallNodeDeps = Array.from(orderedCallNodeDefs.keys()).every(
-          fnName => new RegExp(`def\\s+${fnName}\\s*\\(`).test(backendCode)
-        );
-        if (backendCode && backendCode.includes('QuantumCircuit') && !backendCode.includes('# Error loading gate') && hasAllCallNodeDeps) {
-          this.code = backendCode;
-        } else {
-          this.code = this.buildCircuitQiskitCode();
-        }
+        this.code = response?.CODE || '';
       },
       error: error => {
-        console.warn("Backend code generation error, using client-side generated code", error);
-        this.code = this.buildCircuitQiskitCode();
+        console.error("Backend code generation error:", error);
+        this.code = `# Error generating code from backend: ${error?.error?.message || error?.message || 'Unknown error'}`;
       }
     });
     return obs;
-  }
-
-  buildCircuitQiskitCode(): string {
-    if (!this.circuit) return '';
-
-    // 1. Obtener la plantilla seleccionada o la de defecto (circuit_editor)
-    let templateCode = this.manager.selectedTemplate?.code;
-    if (!templateCode || !templateCode.includes('#INITIALIZE#')) {
-      const foundTpl = this.manager.templates?.find(t => t.code && t.code.includes('#INITIALIZE#'));
-      if (foundTpl && foundTpl.code) {
-        templateCode = foundTpl.code;
-      }
-    }
-    if (!templateCode || templateCode.trim().length === 0) {
-      templateCode = `from qiskit import QuantumRegister, ClassicalRegister, QuantumCircuit
-import math
-
-qubits = #QUBITS#
-outputQubits = #OUTPUT_QUBITS#
-
-
-shots = #SHOTS#
-	  
-ONE = [0, 1]
-ZERO = [1, 0]
-
-#INITIALIZE#
-
-startQubit = qubits-outputQubits
-
-circuit = QuantumCircuit(qubits, outputQubits)
-
-#CALCULUS#
-
-
-'''
-#Uncomment for measuring all the qubits
-
-for j in range(startQubit, qubits) :
-	circuit.measure(j, qubits-j-1)
-'''
-
-for j in range(startQubit, qubits) :
-	circuit.measure(j, j)
-
-
-'''
-from qiskit_aer import AerSimulator
-from qiskit import transpile
-import matplotlib.pyplot as plt
-from qiskit.visualization import plot_histogram
-
-backend = AerSimulator()
-
-transpiled_circuit = transpile(circuit, backend)
-job = backend.run(transpiled_circuit, shots = shots)
-result = job.result()
-counts = result.get_counts()
-print(counts)
-
-filtered_counts = {state: count for state, count in counts.items() if count > 0.1 * shots}
-
-plot_histogram(filtered_counts)
-plt.show()
-
-#expanded = circuit.decompose(reps=2)   # Esto es para pintar el circuit. A mayor reps, más detalla.
-#print(expanded)
-'''`;
-    }
-
-    // 2. Determinar número de cúbits usados
-    let maxQubitIndex = -1;
-    if (this.gateRegistry && this.gateRegistry.length > 0) {
-      for (const reg of this.gateRegistry) {
-        if (reg.qubits) {
-          for (const q of reg.qubits) {
-            if (q > maxQubitIndex) maxQubitIndex = q;
-          }
-        }
-      }
-    }
-    for (let i = 0; i < this.circuit.qubits.length; i++) {
-      for (let j = 0; j < (this.circuit.columns || 0); j++) {
-        const g = this.circuit.qubits[i].gates[j];
-        if (g && g.name !== 'I' && (g.parentQubit === undefined || g.name !== '0')) {
-          if (i > maxQubitIndex) maxQubitIndex = i;
-        }
-      }
-    }
-    const totalQubits = maxQubitIndex >= 0
-      ? (maxQubitIndex + 1)
-      : Math.min(this.circuit?.qubits.length || 4, 4);
-
-    // 3. Recopilar operaciones ordenadas por columna y cúbit inicial consolidando transacciones
-    const operations: { column: number; name: string; qubits: number[]; minQubit: number; gate?: EdGate; dslParams?: any }[] = [];
-    const processedTransactions = new Set<string>();
-
-    const registryMap = new Map<string, { column: number; name: string; qubits: Set<number>; minQubit: number; gate?: EdGate; dslParams?: any }>();
-
-    for (const reg of this.gateRegistry || []) {
-      const tid = reg.transactionId || `${reg.column}_${reg.parentQubit}_${reg.name}`;
-      if (!registryMap.has(tid)) {
-        const mainGate = this.circuit.qubits[reg.parentQubit]?.gates[reg.column];
-        const minQ = reg.qubits && reg.qubits.length > 0 ? Math.min(...reg.qubits) : reg.parentQubit;
-        registryMap.set(tid, {
-          column: reg.column,
-          name: reg.name,
-          qubits: new Set<number>(reg.qubits || []),
-          minQubit: minQ,
-          gate: mainGate,
-          dslParams: (reg as any).dslParams || (mainGate as any)?.dslParams
-        });
-      } else {
-        const item = registryMap.get(tid)!;
-        if ((reg as any).dslParams && !item.dslParams) item.dslParams = (reg as any).dslParams;
-        if (reg.qubits) {
-          for (const q of reg.qubits) {
-            item.qubits.add(q);
-          }
-          const minQ = Math.min(...reg.qubits);
-          if (minQ < item.minQubit) item.minQubit = minQ;
-        }
-      }
-    }
-
-    for (const [tid, item] of registryMap.entries()) {
-      processedTransactions.add(tid);
-      const sortedQubits = Array.from(item.qubits).sort((a, b) => a - b);
-      operations.push({
-        column: item.column,
-        name: item.name,
-        qubits: sortedQubits,
-        minQubit: item.minQubit,
-        gate: item.gate,
-        dslParams: item.dslParams || (item.gate as any)?.dslParams
-      });
-    }
-
-    // Puertas individuales que no estén en gateRegistry
-    const circuitFallbackMap = new Map<string, any>();
-    for (let j = 0; j < (this.circuit.columns || 0); j++) {
-      for (let i = 0; i < this.circuit.qubits.length; i++) {
-        const g = this.circuit.qubits[i].gates[j];
-        if (g && g.name !== 'I' && (g.parentQubit === undefined || g.name !== '0')) {
-          const tid = (g as any).transactionId;
-          if (tid && processedTransactions.has(tid)) {
-            continue;
-          }
-          if (tid && circuitFallbackMap.has(tid)) {
-            const item = circuitFallbackMap.get(tid);
-            item.qubits.push(i);
-            if (g.targetQubits) item.qubits.push(...g.targetQubits);
-            item.qubits.sort((a: number, b: number) => a - b);
-            if ((g as any).dslParams && !item.dslParams) item.dslParams = (g as any).dslParams;
-          } else {
-            const targetQubits = g.targetQubits ? [i, ...g.targetQubits] : [i];
-            targetQubits.sort((a, b) => a - b);
-            const op = {
-              column: j,
-              name: g.name || '',
-              qubits: targetQubits,
-              minQubit: i,
-              gate: g,
-              dslParams: (g as any).dslParams
-            };
-            if (tid) circuitFallbackMap.set(tid, op);
-            operations.push(op);
-          }
-        }
-      }
-    }
-
-    operations.sort((a, b) => {
-      if (a.column !== b.column) return a.column - b.column;
-      return a.minQubit - b.minQubit;
-    });
-
-    // 4. Generar definiciones para #INITIALIZE#
-    const initializeDefs = new Map<string, string>(); // fnName -> code
-    const gateToFnMap = new Map<string, string>(); // gateName -> fnName
-
-    for (const op of operations) {
-      const gName = op.name;
-      const dslParams = op.dslParams || (op.gate as any)?.dslParams;
-      const isGeneric = Boolean(
-        (op.gate as any)?.isGeneric ||
-        (op.gate as any)?.isDslGeneric ||
-        (op.gate as any)?.isTemporal ||
-        (op.gate as any)?.isBasicGate ||
-        this.basicGates?.some(bg => bg.name === gName) ||
-        this.dslGenericGates.some(dg => dg.name === gName) ||
-        this.temporalGates?.some(tg => tg.name === gName) ||
-        (dslParams && (dslParams.targets !== undefined || dslParams.value !== undefined))
-      );
-
-      if (gName === 'I' || gName === 'M' || gName.toLowerCase() === 'measure' || (!isGeneric && (gName === 'H' || gName === 'X'))) {
-        continue;
-      }
-
-      let code = '';
-      if (isGeneric) {
-        code = this.generateDslGateCode(gName, op.qubits.length, gName, dslParams);
-        if (!code && op.gate?.code) code = op.gate.code;
-        if (!code && this.basicGates?.find(bg => bg.name === gName)?.code) {
-          code = this.basicGates.find(bg => bg.name === gName)!.code;
-        }
-        if (!code && this.temporalGates?.find(tg => tg.name === gName)?.code) {
-          code = this.temporalGates.find(tg => tg.name === gName)!.code;
-        }
-      } else {
-        code = op.gate?.code || this.customizedGates.find(cg => cg.name === gName)?.code || this.temporalGates?.find(tg => tg.name === gName)?.code || '';
-      }
-
-      if (code) {
-        let fnName = this.extractFunctionName(code);
-        if (!fnName) {
-          fnName = this.getSafeFunctionName(gName);
-        }
-        gateToFnMap.set(gName, fnName);
-        if (!initializeDefs.has(fnName)) {
-          initializeDefs.set(fnName, code.trim());
-        }
-      }
-    }
-
-    // 4b. Resolución transitiva/recursiva de dependencias para #INITIALIZE# usando CallNode del AST
-    const rootDefs = new Map<string, { code: string; dslExpression?: string }>();
-    for (const [fnName, codeStr] of initializeDefs.entries()) {
-      const matchingOp = operations.find(op => (gateToFnMap.get(op.name) || this.getSafeFunctionName(op.name)) === fnName);
-      const storedGate = this.findStoredGateByNameOrFn(matchingOp?.name || '', fnName);
-      rootDefs.set(fnName, {
-        code: codeStr,
-        dslExpression: (matchingOp?.gate as any)?.dslExpression || (storedGate as any)?.dslExpression
-      });
-    }
-    const { orderedDefs: allInitializeDefs } = this.resolveGateDependenciesViaCallNode(rootDefs);
-
-    // 5. Generar llamadas en #CALCULUS# y #MEASURES#
-    const calculusLines: string[] = [];
-    const measureLines: string[] = [];
-
-    for (const op of operations) {
-      const gName = op.name;
-      const qubitsStr = op.qubits.join(', ');
-      const dslParams = op.dslParams || (op.gate as any)?.dslParams;
-      const isGeneric = Boolean(
-        (op.gate as any)?.isGeneric ||
-        (op.gate as any)?.isDslGeneric ||
-        (op.gate as any)?.isTemporal ||
-        (op.gate as any)?.isBasicGate ||
-        this.basicGates?.some(bg => bg.name === gName) ||
-        this.dslGenericGates.some(dg => dg.name === gName) ||
-        this.temporalGates?.some(tg => tg.name === gName) ||
-        (dslParams && (dslParams.targets !== undefined || dslParams.value !== undefined))
-      );
-
-      if (gName === 'H' && !isGeneric) {
-        for (const q of op.qubits) {
-          calculusLines.push(`circuit.h(${q})`);
-        }
-      } else if (gName === 'X' && !isGeneric) {
-        for (const q of op.qubits) {
-          calculusLines.push(`circuit.x(${q})`);
-        }
-      } else if (gName === 'M' || gName.toLowerCase() === 'measure') {
-        const dslOrder = (op.gate as any)?.dslParams?.order;
-        const order = dslOrder ? dslOrder : '-'; // Default is reverse bit mapping (qubits - q - 1)
-        for (let idx = 0; idx < op.qubits.length; idx++) {
-          const q = op.qubits[idx];
-          const targetBit = order === '+' ? q : (totalQubits - q - 1);
-          calculusLines.push(`circuit.measure(${q}, ${targetBit})`);
-          measureLines.push(`circuit.measure(${q}, ${targetBit})`);
-        }
-      } else {
-        let fnName = gateToFnMap.get(gName);
-        if (!fnName) {
-          fnName = this.getSafeFunctionName(gName);
-        }
-        const defCode = initializeDefs.get(fnName);
-        let callArgs = '';
-        if (defCode) {
-          const fnDefMatch = defCode.match(/def\s+[^\(\r\n]+?\s*\((.*?)\)/);
-          if (fnDefMatch && fnDefMatch[1] && fnDefMatch[1].trim().length > 0) {
-            const paramsStr = fnDefMatch[1];
-            const nQubits = op.qubits.length;
-            const dslParams = op.dslParams || (op.gate as any)?.dslParams;
-
-            let aVal = dslParams && (dslParams.targets !== undefined ? dslParams.targets : dslParams.value);
-            if (aVal === undefined) {
-              const aDefMatch = paramsStr.match(/a\s*=\s*(\[?[0-9,\s]+\]?)/);
-              if (aDefMatch) aVal = aDefMatch[1];
-              else aVal = [2];
-            }
-            const aArr = Array.isArray(aVal) ? aVal : (typeof aVal === 'string' ? aVal.replace(/[\[\]]/g, '').split(',').map((s: string) => parseInt(s.trim(), 10)).filter((n: number) => !isNaN(n)) : [aVal]);
-
-            let kVal = dslParams?.iterations ?? dslParams?.k;
-            if (kVal === undefined) {
-              const kDefMatch = paramsStr.match(/k\s*=\s*(\d+)/);
-              if (kDefMatch) kVal = parseInt(kDefMatch[1], 10);
-              else kVal = 2;
-            }
-
-            let mVal = dslParams && dslParams.value !== undefined ? dslParams.value : undefined;
-            if (mVal === undefined) {
-              const oracleOps = operations.filter(o => o.name === 'Oracle');
-              const idx = oracleOps.indexOf(op);
-              mVal = (idx % 2 === 0) ? 4 : 9;
-            }
-
-            const rawParamParts = paramsStr.split(/,(?![^\[]*\])/);
-            const argList: string[] = [];
-            for (const part of rawParamParts) {
-              const paramName = part.split('=')[0].trim();
-              if (paramName === 'n') {
-                argList.push(`${nQubits}`);
-              } else if (paramName === 'a') {
-                argList.push(`[${aArr.join(', ')}]`);
-              } else if (paramName === 'k') {
-                argList.push(`${kVal}`);
-              } else if (paramName === 'm') {
-                argList.push(`${mVal !== undefined ? mVal : 2}`);
-              }
-            }
-            if (argList.length === 0 && paramsStr.includes('n')) {
-              argList.push(`${nQubits}`);
-            }
-            callArgs = argList.join(', ');
-          }
-        }
-        calculusLines.push(`circuit.append(${fnName}(${callArgs}), [${qubitsStr}])`);
-      }
-    }
-
-    const initializeStr = Array.from(allInitializeDefs.values()).join('\n\n\n');
-    const calculusStr = calculusLines.join('\n');
-    const measuresStr = measureLines.join('\n');
-
-    // 6. Sustituir tokens en la plantilla
-    let finalCode = templateCode;
-    finalCode = finalCode.replace(/^from\s+math\s+import\s+pi\s*$/gm, 'import math');
-    finalCode = finalCode.replace(/#QUBITS#/g, String(totalQubits));
-    finalCode = finalCode.replace(/#OUTPUT_QUBITS#/g, String(totalQubits));
-    finalCode = finalCode.replace(/#SHOTS#/g, '1000');
-    finalCode = finalCode.replace(/#INITIALIZE#/g, initializeStr);
-    finalCode = finalCode.replace(/#CALCULUS#/g, calculusStr);
-    finalCode = finalCode.replace(/#MEASURES#/g, measuresStr);
-
-    // Descomentar el bloque de medición directa circuit.measure(j, j) cuando no haya medidas explícitas en la cuadrícula
-    if (measureLines.length === 0) {
-      finalCode = finalCode.replace(
-        /'''\s*\r?\n(?:#[^\r\n]*\r?\n)*\s*for\s+j\s+in\s+range\(startQubit,\s*qubits\)\s*:\s*\r?\n\s*circuit\.measure\(j,\s*j\)\s*\r?\n'''/g,
-        'for j in range(startQubit, qubits) :\n\tcircuit.measure(j, j)'
-      );
-    }
-
-    if (this.qubitsConfiguration && this.qubitsConfiguration.matrix) {
-      const sliceEnd = Math.min(totalQubits, this.qubitsConfiguration.matrix.length);
-      const layoutList = this.qubitsConfiguration.matrix.slice(0, sliceEnd);
-      finalCode = finalCode.replace(/#QUBITS_LAYOUT#/g, layoutList.join(', '));
-    } else {
-      finalCode = finalCode.replace(/, initial_layout=\[#QUBITS_LAYOUT#\]\)/g, ')');
-      finalCode = finalCode.replace(/#QUBITS_LAYOUT#/g, '');
-    }
-
-    return finalCode;
-  }
-
-  private sanitizePythonIdentifier(rawName: string): string {
-    const cleaned = (rawName || '').trim().replace(/[^A-Za-z0-9_]/g, '_');
-    if (!cleaned || /^\d/.test(cleaned)) {
-      return 'get_' + cleaned;
-    }
-    return cleaned;
-  }
-
-  extractFunctionName(code: string): string | null {
-    if (!code) return null;
-    const match = code.match(/^\s*def\s+([^\(\r\n]+?)\s*\(/m);
-    return match ? this.sanitizePythonIdentifier(match[1]) : null;
-  }
-
-  private findStoredGateByNameOrFn(gateName: string, fnName: string): EdGate | undefined {
-    const pools = [
-      ...(this.dslGenericGates || []),
-      ...(this.basicGates || []),
-      ...(this.customizedGates || []),
-      ...(this.temporalGates || [])
-    ];
-    return pools.find(g => {
-      if (!g) return false;
-      if (gateName && g.name === gateName) return true;
-      if (g.code && this.extractFunctionName(g.code) === fnName) return true;
-      if (g.name && this.dslService.getSafeFunctionName(g.name) === fnName) return true;
-      return false;
-    });
-  }
-
-  /**
-   * Resuelve transitivamente las dependencias de puertas recorriendo los nodos CallNode
-   * del AST del DSL (en orden post-orden DFS: primero las dependencias, luego quien las invoca).
-   */
-  private resolveGateDependenciesViaCallNode(
-    rootDefs: Map<string, { code: string; dslExpression?: string }>
-  ): { orderedDefs: Map<string, string>; dependencyOrder: string[] } {
-    const availableDefs = new Map<string, { code: string; dslExpression?: string }>();
-    const availableDefsLower = new Map<string, string>(); // lower(fn) -> canonical fn
-    const registerAvailableGate = (g: EdGate) => {
-      if (!g || !g.code) return;
-      const entry = { code: g.code.trim(), dslExpression: (g as any).dslExpression as string | undefined };
-      const fn = this.extractFunctionName(entry.code);
-      if (fn && !availableDefs.has(fn)) {
-        availableDefs.set(fn, entry);
-        availableDefsLower.set(fn.toLowerCase(), fn);
-      }
-      if (g.name) {
-        const safeFn = this.dslService.getSafeFunctionName(g.name);
-        if (safeFn && !availableDefs.has(safeFn)) {
-          availableDefs.set(safeFn, entry);
-          availableDefsLower.set(safeFn.toLowerCase(), safeFn);
-        }
-      }
-    };
-
-    (this.dslGenericGates || []).forEach(registerAvailableGate);
-    (this.basicGates || []).forEach(registerAvailableGate);
-    (this.customizedGates || []).forEach(registerAvailableGate);
-    (this.temporalGates || []).forEach(registerAvailableGate);
-
-    const orderedDefs = new Map<string, string>();
-    const dependencyOrder: string[] = [];
-    const visiting = new Set<string>();
-    const visited = new Set<string>();
-
-    const lookupEntry = (fnName: string): { canonicalFn: string; entry: { code: string; dslExpression?: string } } | null => {
-      const root = rootDefs.get(fnName);
-      if (root && root.code) return { canonicalFn: fnName, entry: root };
-      const avail = availableDefs.get(fnName);
-      if (avail && avail.code) return { canonicalFn: fnName, entry: avail };
-      const lowerKey = availableDefsLower.get(fnName.toLowerCase());
-      if (lowerKey && availableDefs.has(lowerKey)) {
-        return { canonicalFn: lowerKey, entry: availableDefs.get(lowerKey)! };
-      }
-      const fallback = this.getFallbackBasicGateCode(fnName);
-      return fallback ? { canonicalFn: fnName, entry: { code: fallback.trim() } } : null;
-    };
-
-    const extractCallsForEntry = (entry: { code: string; dslExpression?: string }): { calls: string[]; fromExplicitDsl: boolean } => {
-      // 1. Intentar primero desde la expresión DSL directa (AST -> CallNode)
-      const explicitExpr = (entry.dslExpression || '').trim();
-      if (explicitExpr) {
-        try {
-          const calls = this.dslService.extractCalledGates(explicitExpr);
-          if (calls.length > 0) {
-            return { calls, fromExplicitDsl: true };
-          }
-        } catch {
-          // Si falla el parseo de dslExpression, intentar decompilar el código Python
-        }
-      }
-
-      // 2. Decompilar el código Python a expresión DSL y recorrer sus CallNode en el AST
-      try {
-        const decompiledExpr = (this.dslService.decompilePythonToDsl(entry.code).expression || '').trim();
-        if (decompiledExpr) {
-          const calls = this.dslService.extractCalledGates(decompiledExpr);
-          return { calls, fromExplicitDsl: false };
-        }
-      } catch {
-        // Ignorar si no se pudo parsear
-      }
-
-      return { calls: [], fromExplicitDsl: false };
-    };
-
-    const resolveDfs = (fnName: string) => {
-      if (!fnName || visited.has(fnName) || visiting.has(fnName)) return;
-      const found = lookupEntry(fnName);
-      if (!found) {
-        // Aunque el frontend no tenga el código localmente, enviar el nombre al backend por si existe en BD
-        visited.add(fnName);
-        if (!dependencyOrder.includes(fnName)) {
-          dependencyOrder.push(fnName);
-        }
-        return;
-      }
-
-      const { canonicalFn, entry } = found;
-      if (visited.has(canonicalFn) || visiting.has(canonicalFn)) return;
-
-      visiting.add(canonicalFn);
-
-      const { calls, fromExplicitDsl } = extractCallsForEntry(entry);
-      for (const callName of calls) {
-        const calledFn = this.dslService.getSafeFunctionName(callName);
-        if (!calledFn || calledFn === canonicalFn) continue;
-        // Si viene de decompilación, verificar que la función realmente se invoca en el código Python
-        // (evita incluir getH/getX cuando la puerta usa U.h(i)/U.x(i) inline)
-        if (!fromExplicitDsl && !new RegExp(`\\b${calledFn}\\s*\\(`).test(entry.code)) {
-          continue;
-        }
-        resolveDfs(calledFn);
-      }
-
-      visiting.delete(canonicalFn);
-      visited.add(canonicalFn);
-      orderedDefs.set(canonicalFn, entry.code.trim());
-      if (!dependencyOrder.includes(canonicalFn)) {
-        dependencyOrder.push(canonicalFn);
-      }
-    };
-
-    for (const fnName of rootDefs.keys()) {
-      resolveDfs(fnName);
-    }
-
-    // Saneamiento final de las funciones emitidas (cabeceras def, llamadas U.get*, math.pi y aridad de llamadas)
-    const paramCounts = new Map<string, number>();
-    for (const [fn, code] of orderedDefs.entries()) {
-      const cleaned = this.sanitizePythonGateDef(code);
-      orderedDefs.set(fn, cleaned);
-      paramCounts.set(fn, this.extractParamCount(cleaned));
-    }
-    for (const [fn, code] of orderedDefs.entries()) {
-      orderedDefs.set(fn, this.sanitizePythonGateDef(code, paramCounts));
-    }
-
-    return { orderedDefs, dependencyOrder };
-  }
-
-  private extractParamCount(code: string): number {
-    const match = (code || '').match(/def\s+[^\(\r\n]+?\s*\(([^)]*)\)/);
-    if (!match || !match[1].trim()) return 0;
-    const parts = match[1].split(/,(?![^\[]*\])/).map(p => p.trim()).filter(Boolean);
-    return parts.length;
-  }
-
-  private sanitizePythonGateDef(code: string, knownParamCounts?: Map<string, number>): string {
-    if (!code) return '';
-    let result = code.trim();
-
-    // 1. Sanear nombre de función (espacios o caracteres inválidos) y parámetros duplicados o inválidos en def
-    result = result.replace(/^(def\s+)([^\(\r\n]+?)(\s*\()([^)]*)(\)\s*:)/m, (_full, defKw, rawFnName, _openParen, paramsStr, suffix) => {
-      const safeFnName = this.sanitizePythonIdentifier(rawFnName);
-      if (!paramsStr.trim()) return `${defKw}${safeFnName}(${suffix}`;
-      const seen = new Set<string>();
-      const validParts: string[] = [];
-      for (const rawPart of paramsStr.split(/,(?![^\[]*\])/)) {
-        const part = rawPart.trim();
-        if (!part) continue;
-        const paramName = part.split('=')[0].trim();
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(paramName)) continue;
-        if (seen.has(paramName)) continue;
-        seen.add(paramName);
-        validParts.push(part);
-      }
-      return `${defKw}${safeFnName}(${validParts.join(', ')}${suffix}`;
-    });
-
-    // 1b. Reemplazar referencias heredadas a circuits[0]. / circuit. por la variable local de QuantumCircuit (ej. U.)
-    const localCircMatch = result.match(/^[ \t]*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*QuantumCircuit\s*\(/m);
-    if (localCircMatch && localCircMatch[1]) {
-      const localVar = localCircMatch[1];
-      result = result.replace(/\bcircuits\[\d+\]\./g, `${localVar}.`);
-      if (localVar !== 'circuit') {
-        result = result.replace(/\bcircuit\./g, `${localVar}.`);
-      }
-    }
-
-    // 1c. Eliminar barreras dentro de funciones que devuelven .to_gate() (Qiskit no permite 'barrier' en un Gate)
-    if (result.includes('.to_gate(')) {
-      result = result.replace(/^[ \t]*[A-Za-z_][A-Za-z0-9_]*\.barrier[ \t]*\([^)]*\)[ \t]*(?:\r?\n)?/gm, '');
-    }
-
-    // 2. Corregir llamadas erróneas tipo U.getMCP_p(...) -> U.append(getMCP_p(n), list(range(n)))
-    result = result.replace(/^([ \t]*)(U|qc)\.(get[A-Za-z0-9_]+)\s*\([^)]*\)\s*$/gm, '$1$2.append($3(n), list(range(n)))');
-
-    // 3. Corregir U.append(getFoo(...)) sin lista de qubits -> añadir , list(range(n))
-    result = result.replace(/\b(U|qc)\.append\(\s*(get[A-Za-z0-9_]+\s*\([^)]*\))\s*\)/g, '$1.append($2, list(range(n)))');
-
-    // 4. Normalizar 3.141592653589793 y pi suelto a math.pi
-    result = result.replace(/3\.141592653589793/g, 'math.pi');
-    result = result.replace(/(?<![.\w])pi(?![\w])/g, 'math.pi');
-
-    // 5. Ajustar aridad de llamadas getFoo(arg1, arg2, ...) si excede los parámetros de def getFoo(...)
-    if (knownParamCounts && knownParamCounts.size > 0) {
-      result = result.replace(/\b(get[A-Za-z0-9_]+)\s*\(([^()]*)\)/g, (full, calledFn, argsStr, offset, fullStr) => {
-        const before = fullStr.slice(Math.max(0, offset - 8), offset);
-        if (/\bdef\s+$/.test(before)) return full;
-        const expectedCount = knownParamCounts.get(calledFn);
-        if (expectedCount === undefined) return full;
-        const args = argsStr.trim() ? argsStr.split(/,(?![^\[]*\])/).map((a: string) => a.trim()).filter(Boolean) : [];
-        if (args.length > expectedCount) {
-          return `${calledFn}(${args.slice(0, expectedCount).join(', ')})`;
-        }
-        return full;
-      });
-    }
-
-    return result;
   }
 
   addColumn() {
@@ -1456,7 +783,8 @@ plt.show()
       qubits: selectedQubits,
       parentQubit: mainQubit,
       transactionId: newGateId,
-      dslParams: (gate as any).dslParams ? JSON.parse(JSON.stringify((gate as any).dslParams)) : undefined
+      dslParams: (gate as any).dslParams ? JSON.parse(JSON.stringify((gate as any).dslParams)) : undefined,
+      isGeneric: Boolean(gate.isGeneric || gate.isBasicGate || gate.isDslGeneric)
     } as CircuitGate);
 
     this.circuit!.qubits[mainQubit].gates[column] = gate;
@@ -1564,7 +892,8 @@ plt.show()
         qubits: group,
         parentQubit: mainQubit,
         transactionId: transactionId,
-        dslParams: (gate as any).dslParams ? JSON.parse(JSON.stringify((gate as any).dslParams)) : undefined
+        dslParams: (gate as any).dslParams ? JSON.parse(JSON.stringify((gate as any).dslParams)) : undefined,
+        isGeneric: Boolean(gate.isGeneric || gate.isBasicGate || gate.isDslGeneric)
       } as CircuitGate);
 
 
@@ -1624,29 +953,10 @@ plt.show()
   }
 
   selectGate(gate: EdGate) {
-    this.gateMselected = false;
     if (this.selectedGate === gate) {
       this.selectedGate = undefined;
     } else {
       this.selectedGate = gate;
-    }
-  }
-
-  selectMeasurementGate() {
-    if (!this.circuit)
-      return;
-    const mGate = this.defaultGates.find(g => g.name === 'M');
-    if (!mGate) return;
-
-    if (this.selectedGate === mGate) {
-      this.gateMselected = false;
-      this.selectedGate = undefined;
-    } else {
-      this.selectedGate = mGate;
-      this.gateMselected = true;
-      this.selectedGate.description = 'Measure qubit';
-      //this.selectedGate.code = 'circuit.measure(' + this.circuit.qubits.length + ', ' + this.circuit.qubits.length + ')';
-      this.selectedGate.code = 'circuit.measure(i, ' + (this.circuit.qubits.length) + ' - i - 1)';
     }
   }
 
@@ -1664,6 +974,7 @@ plt.show()
     this.qiskitService.saveGate(this.selectedGate!).subscribe(
       ok => {
         this.customizedGates.push(this.selectedGate!);
+        this.invalidateDbGatesCache();
         this.mensajeTemporal = 'Gate created successfully';
         this.selectedGate = undefined;
         this.mostrarModalCrear = false;
@@ -1684,6 +995,7 @@ plt.show()
     this.qiskitService.deleteFromServer(this.selectedGate!).subscribe(
       ok => {
         this.customizedGates = this.customizedGates.filter(g => g.name !== this.selectedGate!.name);
+        this.invalidateDbGatesCache();
         this.selectedGate = undefined;
         this.gateToDelete = undefined;
         this.showDeleteModal = false;
@@ -1834,7 +1146,7 @@ plt.show()
   showModalCode() {
     this.isEditingCode = false;
     this.modalCodigo = true;
-    this.code = this.buildCircuitQiskitCode();
+    this.code = '# Generating Qiskit code from backend...';
     this.generateCode();
   }
 
@@ -1874,14 +1186,11 @@ plt.show()
   }
 
   gateExists(): boolean {
-    if (this.defaultGates.some(dg => dg.name === this.selectedGate!.name)) return true;
-    for (let i = 0; i < this.customizedGates.length; i++) {
-      if (this.selectedGate!.name === this.customizedGates[i].name) {
-        return true;
-      }
-    }
-    return false;
-
+    const name = this.selectedGate?.name?.trim();
+    if (!name) return false;
+    return this.basicGates.some(g => g.name === name)
+      || this.dslGenericGates.some(g => g.name === name)
+      || this.customizedGates.some(g => g.name === name);
   }
 
   gateQubitsInput(): boolean {
@@ -1924,17 +1233,6 @@ plt.show()
   codeShowGates(gate: any) {
     this.selectedGate = gate;
     this.modalCodigoGate = true;
-  }
-
-  showMeasurementCodeGate() {
-    const mGate = this.defaultGates.find(g => g.name === 'M');
-    if (mGate) {
-      this.selectedGate = mGate;
-      this.selectedGate.description = 'Measure this qubit';
-      //this.selectedGate.code = 'circuit.measure(' + (this.circuit ? this.circuit.qubits.length : 'qubits') + ', ' + (this.circuit ? this.circuit.qubits.length : 'qubits') + ')';
-      this.selectedGate.code = 'circuit.measure(i, ' + (this.circuit ? this.circuit.qubits.length : 'qubits') + ' - i - 1)';
-      this.modalCodigoGate = true;
-    }
   }
 
   transpileCodigo() {
@@ -2106,7 +1404,6 @@ plt.show()
     this.currentColumn = null;
     this.selectedQubitsForGate = [];
 
-    this.code = this.buildCircuitQiskitCode();
     this.generateCode();
 
     if (this.selectedProjectId) {
@@ -2625,11 +1922,6 @@ plt.show()
 
   showDslInlineHelp: boolean = false;
 
-  openDslInlineHelp(tab: 'overview' | 'template' | 'dsl' | 'code' | 'metadata' = 'overview') {
-    this.dslHelpActiveTab = tab;
-    this.showDslInlineHelp = true;
-  }
-
   toggleDslInlineHelp(tab: 'overview' | 'template' | 'dsl' | 'code' | 'metadata' = 'overview') {
     if (this.showDslInlineHelp && this.dslHelpActiveTab === tab) {
       this.showDslInlineHelp = false;
@@ -2643,34 +1935,8 @@ plt.show()
     this.showDslInlineHelp = false;
   }
 
-  openDslFloatingHelp(tab: 'overview' | 'template' | 'dsl' | 'code' | 'metadata' = 'overview') {
-    this.openDslInlineHelp(tab);
-  }
-
-  toggleDslFloatingHelp(tab: 'overview' | 'template' | 'dsl' | 'code' | 'metadata' = 'overview') {
-    this.toggleDslInlineHelp(tab);
-  }
-
-  closeDslFloatingHelp() {
-    this.closeDslInlineHelp();
-  }
-
   setDslHelpTab(tab: 'overview' | 'template' | 'dsl' | 'code' | 'metadata') {
     this.dslHelpActiveTab = tab;
-  }
-
-  toggleDslHelp(section: string) {
-    this.toggleDslInlineHelp(section as any);
-  }
-
-  isDslHelpOpen(section: string): boolean {
-    return this.showDslInlineHelp && this.dslHelpActiveTab === section;
-  }
-
-  closeDslHelp(section: string) {
-    if (this.dslHelpActiveTab === section) {
-      this.closeDslInlineHelp();
-    }
   }
 
   closeDslModal() {
@@ -2685,13 +1951,55 @@ plt.show()
     this.dslPaletteCategory = 'common';
     this.dslBasicSubCategory = 'all';
     this.showDslCodePreview = false;
+    this.dslCursorStart = null;
+    this.dslCursorEnd = null;
     this.loadDslTokenUsage();
-    if (!this.dslGateTemplates || this.dslGateTemplates.length === 0) {
-      this.dslGateTemplates = this.dslService.gateTemplates;
+    this.refreshDslTemplates();
+    this.onDslTemplateChange('custom');
+  }
+
+  getDslTokenForGate(gate: EdGate): string {
+    return this.dslService.getDefaultCallToken(gate, this.getAllDbGates());
+  }
+
+  get filteredDslBasicGates(): EdGate[] {
+    const all = this.basicGates || [];
+    if (this.dslBasicSubCategory === 'all') {
+      return all;
     }
-    if (!this.newDslGateCode) {
-      this.onDslTemplateChange('diffuser');
+    return all.filter(g => this.classifyBasicGateSubCategory(g) === this.dslBasicSubCategory);
+  }
+
+  private classifyBasicGateSubCategory(gate: EdGate): 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'measurement' {
+    const name = (gate?.name || '').trim();
+    const desc = (gate?.description || '').toLowerCase();
+    const code = (gate?.code || '').toLowerCase();
+    if (code.includes('.measure(') || code.includes('.to_instruction(') || desc.includes('measure')) {
+      return 'measurement';
     }
+    if (/\btheta\b/.test(code) || desc.includes('rotation')) {
+      return 'rotations';
+    }
+    if ((gate?.qubits && gate.qubits >= 2) || /\bcontrols?\b/.test(code) || desc.includes('controlled') || desc.includes('toffoli') || desc.includes('fredkin')) {
+      return 'controlled';
+    }
+    if (name.includes('¼') || desc.includes('eighth') || code.includes('.t(') || code.includes('.tdg(')) {
+      return 'eighth';
+    }
+    if (name.includes('½') || desc.includes('quarter') || code.includes('.s(') || code.includes('.sdg(') || code.includes('.sx(') || code.includes('.sxdg(')) {
+      return 'quarter';
+    }
+    return 'half';
+  }
+
+  get dslGenericGatesForPalette(): EdGate[] {
+    const currentEditing = (this.newDslGateName || '').trim().toLowerCase();
+    return (this.dslGenericGates || []).filter(g => {
+      const name = (g?.name || '').trim();
+      if (!name || name === '0') return false;
+      if (currentEditing && name.toLowerCase() === currentEditing) return false;
+      return true;
+    });
   }
 
   get commonDslTokens(): Array<{
@@ -2735,17 +2043,35 @@ plt.show()
 
   initDefaultDslTokenUsage() {
     const now = Date.now();
-    this.dslTokenUsageList = [
-      { token: ' · ', label: '·', category: 'control', count: 12, lastUsed: now - 1000 },
-      { token: '[ ]{k}', label: '[ ]{k}', category: 'control', count: 9, lastUsed: now - 2000 },
-      { token: 'H(n)', label: 'H(n)', category: 'basic', count: 11, lastUsed: now - 4000 },
-      { token: 'X(n)', label: 'X(n)', category: 'basic', count: 10, lastUsed: now - 5000 },
-      { token: 'CX(n)', label: 'CX(n)', category: 'basic', count: 8, lastUsed: now - 6000 },
-      { token: 'CZ(n)', label: 'CZ(n)', category: 'basic', count: 7, lastUsed: now - 7000 },
-      { token: 'Swap(n)', label: 'Swap(n)', category: 'basic', count: 5, lastUsed: now - 8000 },
-      { token: 'Oracle(n, [a])', label: 'Oracle(n, [a])', category: 'block', count: 8, lastUsed: now - 9000 },
-      { token: 'Diffuser(n)', label: 'Diffuser(n)', category: 'block', count: 7, lastUsed: now - 10000 },
+    const items: Array<{
+      token: string;
+      label: string;
+      category: 'control' | 'basic' | 'block';
+      count: number;
+      lastUsed: number;
+    }> = [
+      { token: ' · ', label: '·', category: 'control', count: 1, lastUsed: now },
+      { token: '[ ]{k}', label: '[ ]{k}', category: 'control', count: 1, lastUsed: now - 1000 }
     ];
+
+    let offset = 2000;
+    for (const bg of (this.basicGates || []).slice(0, 5)) {
+      const tok = this.getDslTokenForGate(bg);
+      if (tok) {
+        items.push({ token: tok, label: tok, category: 'basic', count: 1, lastUsed: now - offset });
+        offset += 1000;
+      }
+    }
+    for (const dg of (this.dslGenericGates || []).slice(0, 3)) {
+      if (dg.name === '0') continue;
+      const tok = this.getDslTokenForGate(dg);
+      if (tok) {
+        items.push({ token: tok, label: tok, category: 'block', count: 1, lastUsed: now - offset });
+        offset += 1000;
+      }
+    }
+
+    this.dslTokenUsageList = items;
     this.saveDslTokenUsage();
   }
 
@@ -2763,9 +2089,7 @@ plt.show()
 
   recordDslTokenUsage(token: string) {
     if (!token) return;
-    const cleanToken = token;
     const norm = token.trim();
-
     if (!this.dslTokenUsageList || this.dslTokenUsageList.length === 0) {
       this.initDefaultDslTokenUsage();
     }
@@ -2775,12 +2099,10 @@ plt.show()
       existing.count += 1;
       existing.lastUsed = Date.now();
     } else {
-      const cat = this.getDslTokenCategory(token);
-      const lbl = this.getDslTokenLabel(token);
       this.dslTokenUsageList.push({
-        token: cleanToken,
-        label: lbl,
-        category: cat,
+        token,
+        label: this.getDslTokenLabel(token),
+        category: this.getDslTokenCategory(token),
         count: 1,
         lastUsed: Date.now()
       });
@@ -2790,11 +2112,11 @@ plt.show()
 
   getDslTokenCategory(token: string): 'control' | 'basic' | 'block' {
     const t = token.trim();
-    if (t === '·' || t.startsWith('[ ]')) {
+    if (t === '·' || t === '⊗' || t.startsWith('@') || t.startsWith('[ ]')) {
       return 'control';
     }
-    if (t.startsWith('Oracle') || t.startsWith('Diffuser') || t.startsWith('MCP') ||
-        t.startsWith('Binary') || t.startsWith('Measure') || t.startsWith('Grover')) {
+    const baseName = t.split('(')[0].trim().toLowerCase();
+    if ((this.dslGenericGates || []).some(g => (g.name || '').toLowerCase() === baseName)) {
       return 'block';
     }
     return 'basic';
@@ -2803,6 +2125,8 @@ plt.show()
   getDslTokenLabel(token: string): string {
     const t = token.trim();
     if (t === '·') return '·';
+    if (t === '⊗') return '⊗';
+    if (t.startsWith('@')) return t;
     if (t.startsWith('[ ]{k}')) return '[ ]{k}';
     return t;
   }
@@ -2812,14 +2136,19 @@ plt.show()
     if (expr.includes('·') || expr.includes('*')) {
       this.recordDslTokenUsage(' · ');
     }
+    if (expr.includes('⊗') || expr.includes('||')) {
+      this.recordDslTokenUsage(' ⊗ ');
+    }
+    if (expr.includes('@')) {
+      this.recordDslTokenUsage(' @ [0, 1]');
+    }
     if (/\[.*?\]\s*\{.*?\}/.test(expr)) {
       this.recordDslTokenUsage('[ ]{k}');
     }
     const callRegex = /([A-Za-z0-9_√†⁻¹½¼^]+)\s*\((.*?)\)/g;
     let match;
     while ((match = callRegex.exec(expr)) !== null) {
-      const gateName = match[1];
-      const token = this.resolveCanonicalToken(gateName);
+      const token = this.resolveCanonicalToken(match[1]);
       if (token) {
         this.recordDslTokenUsage(token);
       }
@@ -2827,19 +2156,16 @@ plt.show()
   }
 
   resolveCanonicalToken(name: string): string {
-    const clean = name.trim();
-    if (clean === 'Oracle' || clean === 'O') return 'Oracle(n, [a])';
-    if (clean === 'Diffuser' || clean === 'D') return 'Diffuser(n)';
-    if (clean === 'MCP') return 'MCP(n, pi, n-1)';
-    if (clean === 'Binary') return 'Binary(n, m)';
-    if (clean === 'Measure' || clean === 'M') return "Measure(n, '+')";
-    if (clean === 'Grover') return 'Grover(n, [a], k)';
-
-    const bg = this.basicGates?.find(g => g.name?.toLowerCase() === clean.toLowerCase());
-    if (bg && bg.name) {
-      return `${bg.name}(n)`;
+    const clean = name.trim().toLowerCase();
+    const dbGeneric = (this.dslGenericGates || []).find(g => (g.name || '').toLowerCase() === clean);
+    if (dbGeneric) {
+      return this.getDslTokenForGate(dbGeneric);
     }
-    return `${clean}(n)`;
+    const dbBasic = (this.basicGates || []).find(g => (g.name || '').toLowerCase() === clean);
+    if (dbBasic) {
+      return this.getDslTokenForGate(dbBasic);
+    }
+    return `${name.trim()}(n)`;
   }
 
   setDslEditorTab(tab: 'dsl' | 'code') {
@@ -2850,7 +2176,7 @@ plt.show()
     this.dslPaletteCategory = cat;
   }
 
-  setDslBasicSubCategory(sub: 'all' | 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations') {
+  setDslBasicSubCategory(sub: 'all' | 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'measurement') {
     this.dslBasicSubCategory = sub;
   }
 
@@ -2860,11 +2186,13 @@ plt.show()
 
   onDslTemplateChange(templateId: string) {
     this.selectedDslTemplateId = templateId;
-    const template = this.dslService.gateTemplates.find(t => t.id === templateId);
+    const template = this.dslGateTemplates.find(t => t.id === templateId);
     if (template) {
       this.newDslGateName = template.gateName;
       this.newDslGateDesc = template.description;
       this.newDslGateExpression = template.expression;
+      this.dslCursorStart = null;
+      this.dslCursorEnd = null;
       this.regenerateDslGateCode();
     }
   }
@@ -2876,7 +2204,9 @@ plt.show()
         this.newDslGateExpression = `${this.newDslGateName.trim()} = ${parts[1].trim()}`;
       }
     }
-    this.regenerateDslGateCode();
+    if (this.newDslGateExpression && this.newDslGateExpression.trim()) {
+      this.regenerateDslGateCode();
+    }
   }
 
   onDslExpressionChange() {
@@ -2898,45 +2228,116 @@ plt.show()
         this.dslCompileError = '';
         return;
       }
-      const decompiled = this.dslService.decompilePythonToDsl(this.newDslGateCode);
-      if (decompiled && decompiled.expression) {
+      const decompiled = this.dslService.decompilePythonToDsl(this.newDslGateCode, this.getAllDbGates());
+      if (decompiled?.expression) {
         this.newDslGateExpression = decompiled.expression;
         this.dslCompileError = '';
       }
-      if (decompiled && decompiled.gateName && decompiled.gateName !== 'CustomGate' && decompiled.gateName !== '0') {
+      if (decompiled?.gateName && decompiled.gateName !== 'CustomGate' && decompiled.gateName !== '0') {
         this.newDslGateName = decompiled.gateName;
       }
-    } catch (err: any) {
-      // Ignorar errores transitorios mientras el usuario escribe en el código
+    } catch {
+      // Ignore transient syntax issues while user edits Python directly
     } finally {
       this.isSyncingDsl = false;
     }
   }
 
+  updateDslCursor(event: Event): void {
+    const el = event.target as HTMLTextAreaElement | null;
+    if (!el) return;
+    this.dslCursorStart = typeof el.selectionStart === 'number' ? el.selectionStart : null;
+    this.dslCursorEnd = typeof el.selectionEnd === 'number' ? el.selectionEnd : this.dslCursorStart;
+  }
+
   insertDslToken(token: string) {
     this.recordDslTokenUsage(token);
-    if (!this.newDslGateExpression) {
-      this.newDslGateExpression = '';
-    }
-    const trimmed = this.newDslGateExpression.trim();
-    if (token === ' · ') {
-      if (trimmed && !trimmed.endsWith('·') && !trimmed.endsWith('=')) {
-        this.newDslGateExpression += ' · ';
+    const expr = this.newDslGateExpression || '';
+    const el = this.dslExprInput?.nativeElement;
+
+    const rawStart = this.dslCursorStart !== null
+      ? this.dslCursorStart
+      : (el && typeof el.selectionStart === 'number' && document.activeElement === el ? el.selectionStart : expr.length);
+    const rawEnd = this.dslCursorEnd !== null
+      ? this.dslCursorEnd
+      : (el && typeof el.selectionEnd === 'number' && document.activeElement === el ? el.selectionEnd : rawStart);
+
+    const start = Math.max(0, Math.min(expr.length, rawStart));
+    const end = Math.max(start, Math.min(expr.length, rawEnd));
+
+    const before = expr.slice(0, start);
+    const selected = expr.slice(start, end);
+    const after = expr.slice(end);
+    const beforeTrimmed = before.trimEnd();
+    const afterTrimmed = after.trimStart();
+
+    let nextExpr = expr;
+    let nextCursor = end;
+
+    if (token === ' · ' || token === ' ⊗ ') {
+      if (beforeTrimmed && !/[·⊗=\[(]$/.test(beforeTrimmed)) {
+        const prefix = beforeTrimmed;
+        const suffix = afterTrimmed;
+        nextExpr = `${prefix}${token}${suffix}`;
+        nextCursor = prefix.length + token.length;
+      } else {
+        nextCursor = start;
+      }
+    } else if (token.trim().startsWith('@')) {
+      if (beforeTrimmed && !/[·⊗=\[(]$/.test(beforeTrimmed)) {
+        const cleanToken = ' ' + token.trim();
+        const needsSpaceAfter = afterTrimmed.length > 0 && !/^[\s\]\)\}·⊗,]/.test(afterTrimmed);
+        nextExpr = `${beforeTrimmed}${cleanToken}${needsSpaceAfter ? ' ' : (after.startsWith(' ') ? ' ' : '')}${afterTrimmed}`;
+        nextCursor = beforeTrimmed.length + cleanToken.length;
+      } else {
+        nextCursor = start;
       }
     } else if (token.startsWith('[ ]{k}')) {
-      if (trimmed && !trimmed.endsWith('·') && !trimmed.endsWith('=') && !trimmed.endsWith('[')) {
-        this.newDslGateExpression += ' · ' + token;
+      const needsDotBefore = beforeTrimmed.length > 0 && !/[·⊗=\[(]$/.test(beforeTrimmed);
+      const baseBefore = needsDotBefore ? beforeTrimmed : before;
+      const prefix = needsDotBefore
+        ? ' · '
+        : (beforeTrimmed.length > 0 && !before.endsWith(' ') ? ' ' : '');
+      const needsDotAfter = afterTrimmed.length > 0 && !/^[\]\)\}·⊗|,@{]/.test(afterTrimmed);
+      const needsSpaceBeforeOp = !needsDotAfter && afterTrimmed.length > 0 && /^[·⊗|@]/.test(afterTrimmed) && !after.startsWith(' ');
+      const baseAfter = needsDotAfter ? afterTrimmed : after;
+      const suffix = needsDotAfter ? ' · ' : (needsSpaceBeforeOp ? ' ' : '');
+
+      if (selected.trim().length > 0) {
+        const wrapped = `[ ${selected.trim()} ]{k}`;
+        nextExpr = `${baseBefore}${prefix}${wrapped}${suffix}${baseAfter}`;
+        nextCursor = baseBefore.length + prefix.length + wrapped.length;
       } else {
-        this.newDslGateExpression += (trimmed ? ' ' : '') + token;
+        nextExpr = `${baseBefore}${prefix}[ ]{k}${suffix}${baseAfter}`;
+        // Place cursor right inside `[ | ]{k}` so the next clicked gate lands inside the loop
+        nextCursor = baseBefore.length + prefix.length + 1;
       }
     } else {
-      if (trimmed && !trimmed.endsWith('·') && !trimmed.endsWith('=') && !trimmed.endsWith('[')) {
-        this.newDslGateExpression += ' · ' + token;
-      } else {
-        this.newDslGateExpression += (trimmed && !trimmed.endsWith(' ') ? ' ' : '') + token;
-      }
+      const needsDotBefore = beforeTrimmed.length > 0 && !/[·⊗=\[(,]$/.test(beforeTrimmed);
+      const baseBefore = needsDotBefore ? beforeTrimmed : before;
+      const prefix = needsDotBefore
+        ? ' · '
+        : (beforeTrimmed.length > 0 && !before.endsWith(' ') ? ' ' : '');
+      const needsDotAfter = afterTrimmed.length > 0 && !/^[\]\)\}·⊗|,@{]/.test(afterTrimmed);
+      const needsSpaceBeforeOp = !needsDotAfter && afterTrimmed.length > 0 && /^[·⊗|@]/.test(afterTrimmed) && !after.startsWith(' ');
+      const baseAfter = needsDotAfter ? afterTrimmed : after;
+      const suffix = needsDotAfter ? ' · ' : (needsSpaceBeforeOp ? ' ' : '');
+
+      nextExpr = `${baseBefore}${prefix}${token}${suffix}${baseAfter}`;
+      nextCursor = baseBefore.length + prefix.length + token.length;
     }
+
+    this.newDslGateExpression = nextExpr;
+    this.dslCursorStart = nextCursor;
+    this.dslCursorEnd = nextCursor;
     this.onDslExpressionChange();
+
+    if (el) {
+      setTimeout(() => {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }, 0);
+    }
   }
 
   regenerateDslGateCode() {
@@ -2948,7 +2349,8 @@ plt.show()
       }
       this.newDslGateCode = this.dslService.generateGenericGateCode(
         this.newDslGateExpression,
-        this.newDslGateName
+        this.newDslGateName,
+        this.getAllDbGates()
       );
     } catch (err: any) {
       this.dslCompileError = err?.message || 'Syntax error in DSL expression';
@@ -2961,55 +2363,83 @@ plt.show()
       return;
     }
     const cleanName = this.newDslGateName.trim().replace(/[^a-zA-Z0-9_]/g, '_');
-    const codeToSave = this.newDslGateCode && this.newDslGateCode.trim()
-      ? this.newDslGateCode
-      : this.dslService.generateGenericGateCode(this.newDslGateExpression, cleanName);
+    if (cleanName === RESERVED_QUBITS_VAR) {
+      alert(`'${RESERVED_QUBITS_VAR}' is reserved for the number of qubits and cannot be used as a gate name.`);
+      return;
+    }
+    if (this.dslEditorTab === 'dsl' && this.dslCompileError) {
+      alert(this.dslCompileError);
+      return;
+    }
+
+    let codeToSave = (this.newDslGateCode || '').trim();
+    if ((this.dslEditorTab === 'dsl' || !codeToSave) && this.newDslGateExpression && this.newDslGateExpression.trim()) {
+      try {
+        codeToSave = this.dslService.generateGenericGateCode(
+          this.newDslGateExpression,
+          cleanName,
+          this.getAllDbGates()
+        ).trim();
+        this.newDslGateCode = codeToSave;
+        this.dslCompileError = '';
+      } catch (err: any) {
+        this.dslCompileError = err?.message || 'Syntax error in DSL expression';
+        return;
+      }
+    }
+
+    if (!codeToSave) {
+      alert('Gate code cannot be empty.');
+      return;
+    }
 
     const edGate = new EdGate(cleanName, 4);
     edGate.description = this.newDslGateDesc.trim() || `Generic quantum gate ${cleanName} (DSL)`;
     edGate.code = codeToSave;
     edGate.isGeneric = true;
-    (edGate as any).isDslGeneric = true;
-    (edGate as any).dslExpression = this.newDslGateExpression;
-    (edGate as any).dslType = cleanName;
+    edGate.isDslGeneric = true;
+    edGate.type = 'generic';
+    edGate.dslType = cleanName;
+    edGate.dslExpression = this.newDslGateExpression;
+    (edGate as any).isFunction = true;
 
     // Registrar los tokens utilizados en el historial de uso frecuente
     this.recordTokensFromExpression(this.newDslGateExpression);
 
-    // 1. Guardar en Base de Datos (backend)
+    // Persistir en Base de Datos a través del backend tp3
     this.qiskitService.saveGate(edGate).subscribe({
       next: () => {
+        const existingIdx = this.dslGenericGates.findIndex(g => g.name === cleanName);
+        if (existingIdx >= 0) {
+          this.dslGenericGates[existingIdx] = edGate;
+        } else {
+          this.dslGenericGates.push(edGate);
+          this.dslGenericGates.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        }
+        this.customizedGates = this.customizedGates.filter(g => g.name !== cleanName && !this.isGenericDslGate(g));
+        this.saveStoredDslExpression(cleanName, this.newDslGateExpression || '');
+        this.invalidateDbGatesCache();
+        this.refreshDslTemplates();
+
         this.mensajeTemporal = `Generic gate '${cleanName}' saved successfully to database.`;
         setTimeout(() => this.mensajeTemporal = '', 3500);
+
+        this.mostrarModalDsl = false;
+        this.showDslInlineHelp = false;
+        this.selectDslGenericGate(edGate);
       },
       error: (err) => {
-        console.warn('Backend save notice (guardada localmente):', err);
-        this.mensajeTemporal = `Generic gate '${cleanName}' saved locally.`;
-        setTimeout(() => this.mensajeTemporal = '', 3500);
+        console.error('Error saving generic gate to database:', err);
+        alert(`Could not save generic gate '${cleanName}' to database: ${err?.error?.message || err?.message || 'Backend error'}`);
       }
     });
-
-    // 2. Registrar en lista de puertas genéricas de la paleta
-    const existingIdx = this.dslGenericGates.findIndex(g => g.name === cleanName);
-    if (existingIdx >= 0) {
-      this.dslGenericGates[existingIdx] = edGate;
-    } else {
-      this.dslGenericGates.push(edGate);
-    }
-
-    // 3. Asegurar que las compuertas genéricas DSL NO se agreguen a las puertas de usuario
-    this.customizedGates = this.customizedGates.filter(g => g.name !== cleanName && !this.isGenericDslGate(g));
-
-    // 4. Cerrar modal y auto-seleccionar la puerta guardada
-    this.mostrarModalDsl = false;
-    this.showDslInlineHelp = false;
-    this.selectDslGenericGate(edGate);
   }
 
   // --- GESTIÓN DE COMPUERTAS GENÉRICAS DSL ---
 
   openDslGatesManagerModal() {
     this.dslGatesModal = true;
+    this.hydrateGenericGateDslExpressions();
   }
 
   viewDslGateCode(gate: EdGate) {
@@ -3019,12 +2449,21 @@ plt.show()
 
   editDslGate(gate: EdGate) {
     this.dslGatesModal = false;
+    this.refreshDslTemplates();
+    this.selectedDslTemplateId = 'custom';
     this.newDslGateName = gate.name || 'CustomGate';
     this.newDslGateDesc = gate.description || '';
     this.newDslGateCode = gate.code || '';
-    const decompiled = this.dslService.decompilePythonToDsl(gate.code || '');
-    this.newDslGateExpression = (gate as any).dslExpression || decompiled.expression || `${gate.name || 'CustomGate'} = `;
+    const decomp = this.dslService.decompilePythonToDsl(gate.code || '', this.getAllDbGates());
+    const resolvedExpr = (gate.dslExpression || decomp.expression || '').trim();
+    this.newDslGateExpression = resolvedExpr;
+    this.dslEditorTab = resolvedExpr ? 'dsl' : 'code';
+    this.dslCursorStart = null;
+    this.dslCursorEnd = null;
     this.dslCompileError = '';
+    if (resolvedExpr) {
+      this.onDslExpressionChange();
+    }
     this.mostrarModalDsl = true;
     this.showDslInlineHelp = false;
   }
@@ -3036,28 +2475,31 @@ plt.show()
 
   confirmDeleteDslGate() {
     if (!this.dslGateToDelete) return;
-    const gateName = this.dslGateToDelete.name || '';
+    const gateToRemove = this.dslGateToDelete;
+    const gateName = gateToRemove.name || '';
 
-    // 1. Quitar de dslGenericGates
-    this.dslGenericGates = this.dslGenericGates.filter(g => g.name !== gateName);
-
-    // 2. Quitar de customizedGates
-    this.customizedGates = this.customizedGates.filter(g => g.name !== gateName);
-
-    // 3. Eliminar en backend (base de datos)
-    this.qiskitService.deleteFromServer(this.dslGateToDelete).subscribe({
-      next: () => { },
-      error: (err) => console.warn('Aviso al eliminar en backend:', err)
+    this.qiskitService.deleteFromServer(gateToRemove).subscribe({
+      next: () => {
+        this.dslGenericGates = this.dslGenericGates.filter(g => g.name !== gateName);
+        this.customizedGates = this.customizedGates.filter(g => g.name !== gateName);
+        this.saveStoredDslExpression(gateName, '');
+        this.invalidateDbGatesCache();
+        if (this.selectedGate?.name === gateName) {
+          this.selectedGate = undefined;
+        }
+        this.refreshDslTemplates();
+        this.dslGateToDelete = undefined;
+        this.showDeleteDslGateModal = false;
+        this.mensajeTemporal = `Generic gate '${gateName}' deleted from database.`;
+        setTimeout(() => this.mensajeTemporal = '', 2500);
+      },
+      error: (err) => {
+        console.error('Error deleting generic gate from database:', err);
+        alert(`Could not delete gate '${gateName}': ${err?.error?.message || err?.message || 'Backend error'}`);
+        this.dslGateToDelete = undefined;
+        this.showDeleteDslGateModal = false;
+      }
     });
-
-    if (this.selectedGate?.name === gateName) {
-      this.selectedGate = undefined;
-    }
-
-    this.dslGateToDelete = undefined;
-    this.showDeleteDslGateModal = false;
-    this.mensajeTemporal = `Generic gate '${gateName}' deleted.`;
-    setTimeout(() => this.mensajeTemporal = '', 2500);
   }
 
   cancelDeleteDslGate() {
@@ -3069,101 +2511,10 @@ plt.show()
     if ((gate as any).dslExpression) {
       return (gate as any).dslExpression;
     }
-    if (gate.code) {
-      const decomp = this.dslService.decompilePythonToDsl(gate.code);
-      if (decomp.expression) {
-        return decomp.expression;
-      }
-    }
-    return `${gate.name || 'Gate'}(n)`;
+    return this.getDslTokenForGate(gate);
   }
-
-  openDslModalWithPreset(presetId: string) {
-    const preset = this.dslService.presets.find(p => p.id === presetId);
-    if (preset) {
-      this.selectDslPreset(preset);
-    }
-    this.openDslModal();
-  }
-
-  onDslPresetChangeById(presetId: string) {
-    const preset = this.dslService.presets.find(p => p.id === presetId);
-    if (preset) {
-      this.selectDslPreset(preset);
-    }
-  }
-
-  get selectedPresetDescription(): string {
-    const preset = this.dslService.presets.find(p => p.id === this.selectedDslPresetId);
-    return preset ? preset.description : '';
-  }
-
-  selectDslPreset(preset: DslPreset) {
-    this.selectedDslPresetId = preset.id;
-    this.dslExpression = preset.expression;
-    this.dslExpansionMode = preset.defaultMode;
-    this.dslQubits = preset.qubits;
-    this.compileDslPreview();
-  }
-
-  compileDslPreview() {
-    this.dslError = '';
-    try {
-      this.dslCompiledCircuit = this.dslService.compile(
-        this.dslExpression,
-        this.dslExpansionMode,
-        this.dslQubits
-      );
-    } catch (err: any) {
-      this.dslError = err?.message || 'Error de sintaxis en la expresión DSL';
-      this.dslCompiledCircuit = undefined;
-    }
-  }
-
-  applyDslToEditor() {
-    if (!this.dslCompiledCircuit) return;
-
-    const requiredQubits = this.dslCompiledCircuit.qubits;
-    if (!this.qubitsConfiguration || this.qubitsConfiguration.qubits < requiredQubits) {
-      this.qubitsConfiguration = new QubitsConfiguration();
-      this.qubitsConfiguration.name = `${requiredQubits}_qubits_dsl`;
-      this.qubitsConfiguration.qubits = requiredQubits;
-      this.qubitsConfiguration.matrix = Array.from({ length: requiredQubits }, (_, i) => i);
-      this.selectedQubitsConfigurationName = this.qubitsConfiguration.name;
-    }
-
-    if (!this.circuit) {
-      this.circuit = new EdCircuit();
-    }
-
-    this.dslService.populateEdCircuit(this.dslCompiledCircuit, this.circuit, this.gateRegistry);
-    this.circuitName = this.dslCompiledCircuit.name;
-    this.isCircuitModified = true;
-    this.saveState();
-
-    this.mensajeTemporal = `¡Circuito '${this.dslCompiledCircuit.name}' generado desde DSL (${this.dslCompiledCircuit.columns} columnas)!`;
-    setTimeout(() => {
-      this.mensajeTemporal = '';
-    }, 3500);
-
-    this.mostrarModalDsl = false;
-  }
-
-  copiarDslCodigo() {
-    if (!this.dslCompiledCircuit) return;
-    const codeToCopy = this.dslActiveTab === 'qiskit_modular'
-      ? this.dslCompiledCircuit.modularQiskitCode
-      : this.dslCompiledCircuit.qiskitCode;
-    navigator.clipboard.writeText(codeToCopy || '').then(() => {
-      this.mensajeTemporal = '¡Código Qiskit copiado al portapapeles!';
-      setTimeout(() => this.mensajeTemporal = '', 2000);
-    });
-  }
-
-
 
   selectDslGenericGate(gate: EdGate) {
-    this.gateMselected = false;
     if (this.selectedGate === gate) {
       this.selectedGate = undefined;
       this.selectedGenericGateForPlacement = undefined;
@@ -3201,392 +2552,470 @@ plt.show()
     );
   }
 
-  getSafeFunctionName(name: string): string {
-    const map: { [key: string]: string } = {
-      'S^-1': 'getSdg',
-      'S⁻¹': 'getSdg',
-      'S†': 'getSdg',
-      'T^-1': 'getTdg',
-      'T⁻¹': 'getTdg',
-      'T†': 'getTdg',
-      'X^½': 'getSX',
-      'X^-½': 'getSXdg',
-      'Y^½': 'getSY',
-      'Y^-½': 'getSYdg',
-      '√X': 'getSX',
-      '√X†': 'getSXdg',
-      '√Y': 'getSY',
-      '√Y†': 'getSYdg',
-      'X^¼': 'getXQuarter',
-      'X^-¼': 'getXQuarterDag',
-      'Y^¼': 'getYQuarter',
-      'Y^-¼': 'getYQuarterDag'
+  private parseIntegerList(raw: any): number[] {
+    if (Array.isArray(raw)) {
+      return raw.map(v => parseInt(String(v), 10)).filter(x => !isNaN(x));
+    }
+    const str = (raw ?? '').toString().trim();
+    if (!str) return [];
+    return str.replace(/[\[\]]/g, '').split(',').map((s: string) => parseInt(s.trim(), 10)).filter((x: number) => !isNaN(x));
+  }
+
+  getParsedTargetsFor(paramName: string, valuesMap: Record<string, any> = this.placementParamValues): number[] {
+    const parsed = this.parseIntegerList(valuesMap[paramName]);
+    return parsed.length > 0 ? parsed : [2];
+  }
+
+  getTargetsDisplayFor(paramName: string): string {
+    return `[${this.getParsedTargetsFor(paramName).join(', ')}]`;
+  }
+
+  getTargetsCountFor(paramName: string): number {
+    return this.getParsedTargetsFor(paramName).length;
+  }
+
+  getParsedControlsFor(
+    paramName: string,
+    valuesMap: Record<string, any> = this.placementParamValues,
+    specs: GateParamSpec[] = this.placementParamSpecs,
+    nOverride?: number
+  ): number[] {
+    const n = Math.max(2, Number(nOverride ?? this.getQubitsFromValues(specs, valuesMap, this.dslPlacementQubits)) || 2);
+    const controlledSpec = specs.find(s => s.kind === 'controlled');
+    const target = controlledSpec
+      ? Math.max(0, Math.min(n - 1, Number(valuesMap[controlledSpec.name]) || 0))
+      : -1;
+    const parsed = this.parseIntegerList(valuesMap[paramName])
+      .filter(q => q >= 0 && q < n && q !== target);
+    const unique = Array.from(new Set(parsed));
+    if (unique.length > 0) return unique;
+    return [target === 0 ? 1 : 0];
+  }
+
+  getControlsDisplayFor(paramName: string): string {
+    return `[${this.getParsedControlsFor(paramName).join(', ')}]`;
+  }
+
+  getParsedQubitListFor(
+    paramName: string,
+    valuesMap: Record<string, any> = this.placementParamValues,
+    nOverride?: number
+  ): number[] {
+    const n = Math.max(1, Number(nOverride ?? this.getQubitsFromValues(this.placementParamSpecs, valuesMap, this.dslPlacementQubits)) || 1);
+    const parsed = this.parseIntegerList(valuesMap[paramName]).filter(q => q >= 0 && q < n);
+    const unique = Array.from(new Set(parsed));
+    if (unique.length > 0) return unique;
+    return [0];
+  }
+
+  getQubitListDisplayFor(paramName: string): string {
+    return `[${this.getParsedQubitListFor(paramName).join(', ')}]`;
+  }
+
+  private getQubitsFromValues(specs: GateParamSpec[], valuesMap: Record<string, any>, fallback: number): number {
+    const qSpec = specs.find(s => s.kind === 'qubits');
+    if (qSpec && valuesMap[qSpec.name] !== undefined && !isNaN(Number(valuesMap[qSpec.name]))) {
+      return Math.max(1, Number(valuesMap[qSpec.name]));
+    }
+    return Math.max(1, Number(fallback) || 1);
+  }
+
+  getMultiValueInfo(raw: any): { isMulti: boolean; values: any[]; display: string } {
+    if (Array.isArray(raw)) {
+      const values = raw
+        .map(item => {
+          const s = String(item ?? '').trim();
+          if (!s) return null;
+          return /^-?\d+(?:\.\d+)?$/.test(s) ? Number(s) : s;
+        })
+        .filter(v => v !== null);
+      return {
+        isMulti: values.length > 0,
+        values,
+        display: `[${values.join(', ')}]`
+      };
+    }
+    const str = String(raw ?? '').trim();
+    if (!str) {
+      return { isMulti: false, values: [], display: '' };
+    }
+    const isBracketed = str.startsWith('[') && str.endsWith(']');
+    const inner = isBracketed ? str.slice(1, -1).trim() : str;
+    const hasComma = inner.includes(',');
+    if (!isBracketed && !hasComma) {
+      const val = /^-?\d+(?:\.\d+)?$/.test(str) ? Number(str) : str;
+      return { isMulti: false, values: [val], display: str };
+    }
+    const values = inner
+      .split(',')
+      .map(tok => tok.trim())
+      .filter(tok => tok.length > 0)
+      .map(tok => (/^-?\d+(?:\.\d+)?$/.test(tok) ? Number(tok) : tok));
+    return {
+      isMulti: isBracketed || values.length > 1,
+      values,
+      display: `[${values.join(', ')}]`
     };
-    if (map[name]) return map[name];
-    const sanitized = (name || '').replace(/[^a-zA-Z0-9_]/g, '_');
-    return sanitized.startsWith('get') ? sanitized : ('get' + (sanitized === '0' ? 'Subcircuito_0' : sanitized));
   }
 
-  getFallbackBasicGateCode(fnName: string): string {
-    const map: { [key: string]: string } = {
-      'getH': 'def getH(n = 1) : \n\tU = QuantumCircuit(n, name="H")\n\tfor i in range(n): U.h(i)\n\treturn U.to_gate()',
-      'getX': 'def getX(n = 1) : \n\tU = QuantumCircuit(n, name="X")\n\tfor i in range(n): U.x(i)\n\treturn U.to_gate()',
-      'getY': 'def getY(n = 1) : \n\tU = QuantumCircuit(n, name="Y")\n\tfor i in range(n): U.y(i)\n\treturn U.to_gate()',
-      'getZ': 'def getZ(n = 1) : \n\tU = QuantumCircuit(n, name="Z")\n\tfor i in range(n): U.z(i)\n\treturn U.to_gate()',
-      'getSwap': 'def getSwap(n = 2) : \n\tU = QuantumCircuit(n, name="Swap")\n\tfor i in range(n // 2):\n\t\tU.swap(i, n - 1 - i)\n\treturn U.to_gate()',
-      'getS': 'def getS(n = 1) : \n\tU = QuantumCircuit(n, name="S")\n\tfor i in range(n): U.s(i)\n\treturn U.to_gate()',
-      'getSdg': 'def getSdg(n = 1) : \n\tU = QuantumCircuit(n, name="S^-1")\n\tfor i in range(n): U.sdg(i)\n\treturn U.to_gate()',
-      'getSY': 'def getSY(n = 1) : \n\tU = QuantumCircuit(n, name="Y^½")\n\tfor i in range(n): U.ry(math.pi / 2, i)\n\treturn U.to_gate()',
-      'getSYdg': 'def getSYdg(n = 1) : \n\tU = QuantumCircuit(n, name="Y^-½")\n\tfor i in range(n): U.ry(-math.pi / 2, i)\n\treturn U.to_gate()',
-      'getSX': 'def getSX(n = 1) : \n\tU = QuantumCircuit(n, name="X^½")\n\tfor i in range(n): U.sx(i)\n\treturn U.to_gate()',
-      'getSXdg': 'def getSXdg(n = 1) : \n\tU = QuantumCircuit(n, name="X^-½")\n\tfor i in range(n): U.sxdg(i)\n\treturn U.to_gate()',
-      'getT': 'def getT(n = 1) : \n\tU = QuantumCircuit(n, name="T")\n\tfor i in range(n): U.t(i)\n\treturn U.to_gate()',
-      'getTdg': 'def getTdg(n = 1) : \n\tU = QuantumCircuit(n, name="T^-1")\n\tfor i in range(n): U.tdg(i)\n\treturn U.to_gate()',
-      'getYQuarter': 'def getYQuarter(n = 1) : \n\tU = QuantumCircuit(n, name="Y^¼")\n\tfor i in range(n): U.ry(math.pi / 4, i)\n\treturn U.to_gate()',
-      'getYQuarterDag': 'def getYQuarterDag(n = 1) : \n\tU = QuantumCircuit(n, name="Y^-¼")\n\tfor i in range(n): U.ry(-math.pi / 4, i)\n\treturn U.to_gate()',
-      'getXQuarter': 'def getXQuarter(n = 1) : \n\tU = QuantumCircuit(n, name="X^¼")\n\tfor i in range(n): U.rx(math.pi / 4, i)\n\treturn U.to_gate()',
-      'getXQuarterDag': 'def getXQuarterDag(n = 1) : \n\tU = QuantumCircuit(n, name="X^-¼")\n\tfor i in range(n): U.rx(-math.pi / 4, i)\n\treturn U.to_gate()',
-      'getCZ': 'def getCZ(n = 2) : \n\tU = QuantumCircuit(n, name="CZ")\n\tif n == 2:\n\t\tU.cz(0, 1)\n\telse:\n\t\tcontrols = list(range(n - 1))\n\t\tU.h(n - 1)\n\t\tU.mcx(controls, n - 1)\n\t\tU.h(n - 1)\n\treturn U.to_gate()',
-      'getCX': 'def getCX(n = 2) : \n\tU = QuantumCircuit(n, name="CX")\n\tif n == 2:\n\t\tU.cx(0, 1)\n\telse:\n\t\tcontrols = list(range(n - 1))\n\t\tU.mcx(controls, n - 1)\n\treturn U.to_gate()',
-      'getCY': 'def getCY(n = 2) : \n\tU = QuantumCircuit(n, name="CY")\n\tif n == 2:\n\t\tU.cy(0, 1)\n\telse:\n\t\tcontrols = list(range(n - 1))\n\t\tU.sdg(n - 1)\n\t\tU.mcx(controls, n - 1)\n\t\tU.s(n - 1)\n\treturn U.to_gate()',
-      'getCH': 'def getCH(n = 2) : \n\tU = QuantumCircuit(n, name="CH")\n\tif n == 2:\n\t\tU.ch(0, 1)\n\telse:\n\t\tcontrols = list(range(n - 1))\n\t\tU.ry(math.pi / 4, n - 1)\n\t\tU.mcx(controls, n - 1)\n\t\tU.ry(-math.pi / 4, n - 1)\n\treturn U.to_gate()',
-      'getCCX': 'def getCCX(n = 3) : \n\tU = QuantumCircuit(n, name="CCX")\n\tif n == 3:\n\t\tU.ccx(0, 1, 2)\n\telse:\n\t\tcontrols = list(range(n - 1))\n\t\tU.mcx(controls, n - 1)\n\treturn U.to_gate()',
-      'getCSwap': 'def getCSwap(n = 3) : \n\tU = QuantumCircuit(n, name="CSwap")\n\tif n == 3:\n\t\tU.cswap(0, 1, 2)\n\telse:\n\t\tcontrols = list(range(n - 2))\n\t\tU.cx(n - 1, n - 2)\n\t\tU.mcx(controls + [n - 2], n - 1)\n\t\tU.cx(n - 1, n - 2)\n\treturn U.to_gate()',
-      'getRx': 'def getRx(n = 1, theta = math.pi / 2) : \n\tU = QuantumCircuit(n, name="Rx")\n\tfor i in range(n): U.rx(theta, i)\n\treturn U.to_gate()',
-      'getRy': 'def getRy(n = 1, theta = math.pi / 2) : \n\tU = QuantumCircuit(n, name="Ry")\n\tfor i in range(n): U.ry(theta, i)\n\treturn U.to_gate()',
-      'getRz': 'def getRz(n = 1, theta = math.pi / 2) : \n\tU = QuantumCircuit(n, name="Rz")\n\tfor i in range(n): U.rz(theta, i)\n\treturn U.to_gate()',
-      'getOracle': 'def getOracle(n = 4, a = [2]) : \n\tU = QuantumCircuit(n, name="Oracle")\n\ttargets = a if isinstance(a, list) else [a]\n\ttarget = n - 1\n\tcontrols = [i for i in range(n) if i != target]\n\tfor m in targets:\n\t\tfor i in range(n):\n\t\t\tif ((m >> i) & 1) == 0: U.x(i)\n\t\tU.mcp(math.pi, controls, target)\n\t\tfor i in range(n):\n\t\t\tif ((m >> i) & 1) == 0: U.x(i)\n\treturn U.to_gate()',
-      'getDiffuser': 'def getDiffuser(n = 4) : \n\tU = QuantumCircuit(n, name="Diffuser")\n\tfor i in range(n): U.h(i)\n\tfor i in range(n): U.x(i)\n\ttarget = n - 1\n\tcontrols = [i for i in range(n) if i != target]\n\tU.mcp(math.pi, controls, target)\n\tfor i in range(n): U.x(i)\n\tfor i in range(n): U.h(i)\n\treturn U.to_gate()',
-      'getInitialH': 'def getInitialH(n = 4) : \n\tU = QuantumCircuit(n, name="InitialH")\n\tfor i in range(n): U.h(i)\n\treturn U.to_gate()',
-      'getMCP': 'def getMCP(n = 4) : \n\tU = QuantumCircuit(n, name="MCP")\n\ttarget = n - 1\n\tcontrols = [i for i in range(n) if i != target]\n\tU.mcp(math.pi, controls, target)\n\treturn U.to_gate()',
-      'getMeasure': 'def getMeasure(n = 4) : \n\tU = QuantumCircuit(n, name="Measure")\n\tfor i in range(n): U.measure(i, i)\n\treturn U.to_gate()',
-      'getBinary': 'def getBinary(n = 4, m = 2) : \n\tU = QuantumCircuit(n, name="Binary")\n\tfor i in range(n):\n\t\tif ((m >> i) & 1) == 0: U.x(i)\n\treturn U.to_gate()',
-      'getGrover': 'def getGrover(n = 4, a = [2], k = 2) : \n\tU = QuantumCircuit(n, name="Grover")\n\tfor i in range(n): U.h(i)\n\ttargets = a if isinstance(a, list) else [a]\n\ttarget = n - 1\n\tcontrols = [i for i in range(n) if i != target]\n\tfor _ in range(k):\n\t\tfor m in targets:\n\t\t\tfor i in range(n):\n\t\t\t\tif ((m >> i) & 1) == 0: U.x(i)\n\t\t\tU.mcp(math.pi, controls, target)\n\t\t\tfor i in range(n):\n\t\t\t\tif ((m >> i) & 1) == 0: U.x(i)\n\t\tfor i in range(n): U.h(i)\n\t\tfor i in range(n): U.x(i)\n\t\tU.mcp(math.pi, controls, target)\n\t\tfor i in range(n): U.x(i)\n\t\tfor i in range(n): U.h(i)\n\treturn U.to_gate()'
-    };
-    return map[fnName] || '';
-  }
-
-  get maxAvailableQubits(): number {
-    if (!this.circuit || this.currentStartQubit === null) return 16;
-    return this.circuit.qubits.length - this.currentStartQubit;
-  }
-
-  getParsedPlacementTargets(): number[] {
-    const raw = (this.dslPlacementTargetsInput ?? '').toString().trim();
-    if (!raw) return [2];
-    const cleaned = raw.replace(/[\[\]]/g, '');
-    const parts = cleaned.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
-    return parts.length > 0 ? parts : [2];
-  }
-
-  get dslPlacementTargetsDisplay(): string {
-    const targets = this.getParsedPlacementTargets();
-    return `[${targets.join(', ')}]`;
-  }
-
-  get dslPlacementTargetsCount(): number {
-    return this.getParsedPlacementTargets().length;
-  }
-
-  get isPlacementOracleGate(): boolean {
-    const gate = this.selectedGenericGateForPlacement;
-    const type = this.selectedDslGenericType || gate?.name || '';
-    if (type === 'Oracle' || gate?.name === 'Oracle') {
-      return true;
-    }
-
-    if (gate) {
-      // 1. Expresión DSL asociada a la puerta
-      const dslExpr = ((gate as any).dslExpression || '').toString();
-      if (/O\s*\(\s*n\s*,\s*\[?[a-zA-Z0-9_,\s]*\]?\s*\)/i.test(dslExpr) ||
-        /o\s*\(\s*n\s*,\s*\[?[a-zA-Z0-9_,\s]*\]?\s*\)/i.test(dslExpr) ||
-        /oracle/i.test(dslExpr)) {
-        return true;
-      }
-
-      // 2. Código Python de la puerta
-      const code = (gate.code || '').toString();
-      if (code.includes('a = [') || code.includes('a=[') || code.includes('targets =') ||
-        /def\s+[a-zA-Z0-9_]+\s*\([^)]*\ba\b[^)]*\)/.test(code) ||
-        code.includes('getOracle')) {
-        return true;
-      }
-
-      // 3. Descripción
-      const desc = (gate.description || '').toString();
-      if (/oracle/i.test(desc) || /O\s*\(\s*n\s*,\s*\[?a\]?\s*\)/i.test(desc)) {
-        return true;
-      }
-
-      // 4. Parámetros DSL previos
-      if ((gate as any).dslParams && ((gate as any).dslParams.targets !== undefined || (gate as any).dslParams.type === 'Oracle')) {
-        return true;
-      }
-    }
-
-    // 5. Comprobar si existe en dslGenericGates
-    const dbGate = this.dslGenericGates.find(g => g.name === type);
-    if (dbGate && dbGate !== gate) {
-      const code = dbGate.code || '';
-      if (code.includes('a = [') || code.includes('a=[') || code.includes('targets =') || /def\s+[a-zA-Z0-9_]+\s*\([^)]*\ba\b[^)]*\)/.test(code)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  get isPlacementGroverGate(): boolean {
-    const gate = this.selectedGenericGateForPlacement;
-    const name = (this.selectedDslGenericType || gate?.name || '').toLowerCase();
-
-    // Si es un Oráculo o un Difusor independiente, NO es el algoritmo de Grover completo
-    if (name.includes('oracle') || name.includes('orac') || name.includes('diffuser') || name.includes('difus')) {
-      return false;
-    }
-
-    if (gate) {
-      const dslExpr = ((gate as any).dslExpression || '').toString().toLowerCase();
-      // Si la expresión DSL es únicamente un oráculo O(n, [a]) o un difusor D(n), no es Grover
-      if (/^\s*([a-zA-Z0-9_]+\s*=\s*)?o\s*\(\s*n\s*,\s*\[?[a-zA-Z0-9_,\s]*\]?\s*\)\s*$/i.test(dslExpr) ||
-          /^\s*([a-zA-Z0-9_]+\s*=\s*)?d\s*\(\s*n\s*\)\s*$/i.test(dslExpr)) {
-        return false;
-      }
-      // Es el algoritmo de Grover si la expresión contiene tanto el oráculo como el difusor: O(...) y D(...)
-      if (dslExpr.includes('o(') && dslExpr.includes('d(')) {
-        return true;
-      }
-      // O si el nombre es Grover / Grover_Algorithm y contiene repetición
-      if ((name === 'grover' || name === 'grover_algorithm') && (dslExpr.includes('{k}') || /\[.*\]\s*\{/.test(dslExpr))) {
-        return true;
-      }
-      const code = ((gate as any).code || '').toString();
-      if ((name === 'grover' || name === 'grover_algorithm') && (/range\s*\(\s*k\s*\)/.test(code) || /def\s+[a-zA-Z0-9_]+\s*\([^)]*\bk\b[^)]*\)/.test(code))) {
-        return true;
-      }
-    } else if (name === 'grover' || name === 'grover_algorithm') {
-      return true;
-    }
-    return false;
-  }
-
-  get isPlacementRepeatGate(): boolean {
-    const gate = this.selectedGenericGateForPlacement;
-    const name = (this.selectedDslGenericType || gate?.name || '').toLowerCase();
-
-    // Si es un Oráculo o Difusor independiente sin bloque explícito de repetición, NO tiene iteraciones k
-    if (name.includes('oracle') || name.includes('orac') || name.includes('diffuser') || name.includes('difus')) {
-      const dslExpr = ((gate as any)?.dslExpression || '').toString();
-      if (/\[.*\]\s*\{\s*(\d+|[a-zA-Z_]+)\s*\}/.test(dslExpr) || /\{\s*k\s*\}/i.test(dslExpr)) {
-        return true;
-      }
-      return false;
-    }
-
-    if (this.isPlacementGroverGate) {
-      return true;
-    }
-
-    if (gate) {
-      const dslExpr = ((gate as any).dslExpression || '').toString();
-      if (/\[.*\]\s*\{\s*(\d+|[a-zA-Z_]+)\s*\}/.test(dslExpr) || /\{\s*k\s*\}/i.test(dslExpr)) {
-        return true;
-      }
-      const code = ((gate as any).code || '').toString();
-      if (/def\s+[a-zA-Z0-9_]+\s*\([^)]*\b(k|iterations)\b[^)]*\)/.test(code) ||
-          /for\s+_\s+in\s+range\s*\(\s*(k|iterations)\s*\):/.test(code) ||
-          /range\s*\(\s*k\s*\)/.test(code)) {
-        return true;
-      }
-      if ((gate as any).dslParams && ((gate as any).dslParams.iterations !== undefined || (gate as any).dslParams.k !== undefined)) {
-        return true;
-      }
-    }
-
-    const dbGate = this.dslGenericGates.find(g => (g.name || '').toLowerCase() === name);
-    if (dbGate && dbGate !== gate) {
-      const code = dbGate.code || '';
-      if (/def\s+[a-zA-Z0-9_]+\s*\([^)]*\b(k|iterations)\b[^)]*\)/.test(code) || /range\s*\(\s*k\s*\)/.test(code)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  get isPlacementQubitsGate(): boolean {
-    const gate = this.selectedGenericGateForPlacement;
-    if (!gate) return false;
-    if ((gate as any).isBasicGate) return true;
-
-    const dslExpr = ((gate as any).dslExpression || '').toString().trim();
-    if (dslExpr) {
-      const hasVariableN = /\b(h|x|d|diffuser|o|oracle|binary|mcp|mcz|m|measure)\s*\(\s*n\s*[,)]/i.test(dslExpr) ||
-                           /\b(h|x|d)\s*\(\s*n\s*\)/i.test(dslExpr);
-      if (hasVariableN) return true;
-
-      const hasFixedNumbers = /\b(h|x|d|diffuser|o|oracle|binary|mcp|mcz|m|measure)\s*\(\s*\d+\s*[,)]/i.test(dslExpr) ||
-                              /\b(h|x|d)\s*\(\s*\d+\s*\)/i.test(dslExpr);
-      if (hasFixedNumbers) return false;
-    }
-
-    const type = (this.selectedDslGenericType || gate.name || '').toLowerCase();
-    if (type === 'oracle' || type === 'diffuser' || type === 'initialh' || type === 'mcp' || type === 'measure') {
-      return true;
-    }
-
-    const code = (gate.code || '').toString();
-    if (/def\s+[a-zA-Z0-9_]+\s*\([^)]*\bn\s*=/i.test(code) || /def\s+[a-zA-Z0-9_]+\s*\([^)]*\bn\s*[,)]/i.test(code)) {
-      if (dslExpr && !/\bn\b/i.test(dslExpr)) {
-        return false;
-      }
-      return true;
-    }
-
-    return false;
-  }
-
-  get isPlacementMcpGate(): boolean {
-    const gate = this.selectedGenericGateForPlacement;
-    const type = (this.selectedDslGenericType || gate?.name || '').toLowerCase();
-    const dslExpr = (((gate as any)?.dslExpression || '') as string).toLowerCase().trim();
-    if (type.includes('grover') || type.includes('diffuser') || type.includes('oracle')) {
-      return false;
-    }
-    if (type === 'mcp' || dslExpr.startsWith('mcp(') || (dslExpr.includes('mcp(') && !dslExpr.includes('o(') && !dslExpr.includes('d('))) {
-      return true;
-    }
-    return false;
-  }
-
-  get isPlacementMeasureGate(): boolean {
-    const gate = this.selectedGenericGateForPlacement;
-    const type = (this.selectedDslGenericType || gate?.name || '').toLowerCase();
-    const dslExpr = (((gate as any)?.dslExpression || '') as string).toLowerCase().trim();
-    if (type.includes('grover') || type.includes('diffuser') || type.includes('oracle')) {
-      return false;
-    }
-    if (type === 'measure' || dslExpr.startsWith('m(') || (dslExpr.includes('m(') && !dslExpr.includes('o(') && !dslExpr.includes('d('))) {
-      return true;
-    }
-    return false;
-  }
-
-  get isPlacementSubValuesGate(): boolean {
-    const type = (this.selectedDslGenericType || this.selectedGenericGateForPlacement?.name || '');
-    return (type === '0' || type === 'Sub_0') && !this.isPlacementGroverGate;
+  get hasPlacementTargetsAndIterations(): boolean {
+    if (!this.placementParamSpecs.some(p => p.kind === 'iterations')) return false;
+    return this.placementParamSpecs.some(p => p.kind === 'targets' || p.kind === 'number');
   }
 
   get optimalGroverIterations(): number {
-    const n = Math.max(1, Math.min(20, Number(this.dslPlacementQubits) || 4));
-    const m = Math.max(1, this.dslPlacementTargetsCount);
+    const n = Math.max(1, Math.min(20, this.getQubitsFromValues(this.placementParamSpecs, this.placementParamValues, this.dslPlacementQubits)));
+    const m = Math.max(1, this.placementTargetsCount);
     const totalStates = Math.pow(2, n);
     if (totalStates <= m) return 1;
     return Math.max(1, Math.round((Math.PI / 4) * Math.sqrt(totalStates / m)));
   }
 
-  get minPlacementQubits(): number {
-    const gate = this.selectedGenericGateForPlacement;
-    if (!gate) return 1;
-    if (gate.qubits && gate.qubits > 1) {
-      return gate.qubits;
-    }
-    const name = (gate.name || (gate as any).dslType || '').toLowerCase();
-    if (name === 'swap' || name === 'cx' || name === 'cy' || name === 'cz' || name === 'ch') {
-      return 2;
-    }
-    if (name === 'ccx' || name === 'cswap') {
-      return 3;
+  get placementTargetsCount(): number {
+    const targetSpec = this.placementParamSpecs.find(p => p.kind === 'targets');
+    if (targetSpec) return this.getTargetsCountFor(targetSpec.name);
+    const numSpec = this.placementParamSpecs.find(p => p.kind === 'number');
+    if (numSpec) {
+      const info = this.getMultiValueInfo(this.placementParamValues[numSpec.name]);
+      return Math.max(1, info.values.length);
     }
     return 1;
   }
 
-  onPlacementParamsChange(): void {
-    const minQ = this.minPlacementQubits;
-    if (this.dslPlacementQubits !== null && this.dslPlacementQubits !== undefined) {
-      if (Number(this.dslPlacementQubits) < minQ) {
-        this.dslPlacementQubits = minQ;
+  private computeMinQubitsForGate(gate: EdGate | null | undefined, specs: GateParamSpec[]): number {
+    if (!gate) return 1;
+    let minQ = (!gate.isTemporal && gate.qubits && gate.qubits > 1) ? gate.qubits : 1;
+    if (specs.some(p => p.kind === 'controls' || p.kind === 'controlled')) {
+      minQ = Math.max(minQ, 2);
+    }
+
+    const code = gate.code || '';
+    if (code) {
+      const allGates = this.getAllDbGates();
+      if (gate.isTemporal && gate.dslType) {
+        const base = allGates.find(g => g?.name?.toLowerCase() === gate.dslType!.toLowerCase());
+        if (base?.qubits && base.qubits > minQ) {
+          minQ = base.qubits;
+        }
+      }
+      const callRegex = /\.append\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+      let m: RegExpExecArray | null;
+      while ((m = callRegex.exec(code)) !== null) {
+        const fn = m[1].toLowerCase();
+        const sub = allGates.find(g => {
+          if (!g?.code) return false;
+          const dm = g.code.match(/^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/m);
+          return dm && dm[1].toLowerCase() === fn;
+        });
+        if (sub && sub.qubits && sub.qubits > minQ) {
+          minQ = sub.qubits;
+        }
       }
     }
-    const n = Math.max(minQ, Number(this.dslPlacementQubits) || minQ);
-    if (this.isPlacementGroverGate) {
-      this.dslPlacementIterations = this.optimalGroverIterations;
+    return minQ;
+  }
+
+  private clampParamValues(specs: GateParamSpec[], valuesMap: Record<string, any>, minQ: number, fallbackN: number): number {
+    const qSpec = specs.find(p => p.kind === 'qubits');
+    let n: number;
+    if (qSpec) {
+      const cur = Number(valuesMap[qSpec.name]);
+      n = isNaN(cur) ? minQ : Math.max(minQ, cur);
+      valuesMap[qSpec.name] = n;
+    } else {
+      n = Math.max(minQ, Number(fallbackN) || minQ);
     }
-    if (this.isPlacementMcpGate) {
-      if (this.dslPlacementTarget >= n || this.dslPlacementTarget === undefined || this.dslPlacementTarget === null) {
-        this.dslPlacementTarget = Math.max(0, n - 1);
+
+    for (const spec of specs) {
+      if (spec.kind === 'controlled' || spec.kind === 'qubit_index') {
+        const cur = Number(valuesMap[spec.name]);
+        if (isNaN(cur) || cur < 0 || cur >= n) {
+          valuesMap[spec.name] = Math.max(0, n - 1);
+        }
+      } else if (spec.kind === 'subqubits') {
+        const cur = Number(valuesMap[spec.name]);
+        if (isNaN(cur) || cur < 1) {
+          valuesMap[spec.name] = 1;
+        } else if (cur > n) {
+          valuesMap[spec.name] = n;
+        }
+      }
+    }
+    return n;
+  }
+
+  get minPlacementQubits(): number {
+    return this.computeMinQubitsForGate(this.selectedGenericGateForPlacement, this.placementParamSpecs);
+  }
+
+  get minEditingTemporalQubits(): number {
+    return this.computeMinQubitsForGate(this.editingTemporalGate, this.editingTemporalParamSpecs);
+  }
+
+  onPlacementParamsChange(): void {
+    this.dslPlacementQubits = this.clampParamValues(
+      this.placementParamSpecs,
+      this.placementParamValues,
+      this.minPlacementQubits,
+      this.dslPlacementQubits
+    );
+    if (this.hasPlacementTargetsAndIterations) {
+      const iterSpec = this.placementParamSpecs.find(p => p.kind === 'iterations');
+      if (iterSpec) {
+        this.placementParamValues[iterSpec.name] = this.optimalGroverIterations;
       }
     }
   }
 
-  applyOptimalIterations(): void {
-    this.dslPlacementIterations = this.optimalGroverIterations;
+  applyOptimalIterationsFor(paramName: string): void {
+    this.placementParamValues[paramName] = this.optimalGroverIterations;
+  }
+
+  private initParamValues(specs: GateParamSpec[], existingParams: any, fallbackQubits: number, minQubits: number): Record<string, any> {
+    const values: Record<string, any> = {};
+    const existingValues = existingParams?.values && typeof existingParams.values === 'object' ? existingParams.values : {};
+    const existingCustom = existingParams?.customParams && typeof existingParams.customParams === 'object' ? existingParams.customParams : {};
+
+    // First pass: resolve qubit count `n` (or user's qubit var)
+    const qSpec = specs.find(s => s.kind === 'qubits');
+    let resolvedQubits = fallbackQubits;
+    if (qSpec) {
+      const fromExisting = existingValues[qSpec.name] ?? existingParams?.[qSpec.name];
+      if (fromExisting !== undefined && !isNaN(Number(fromExisting))) {
+        resolvedQubits = Number(fromExisting);
+      } else if (qSpec.defaultValue && !isNaN(parseInt(qSpec.defaultValue, 10))) {
+        resolvedQubits = parseInt(qSpec.defaultValue, 10);
+      }
+      resolvedQubits = Math.max(minQubits, resolvedQubits);
+      values[qSpec.name] = resolvedQubits;
+    } else {
+      resolvedQubits = Math.max(minQubits, fallbackQubits);
+    }
+
+    // Second pass: resolve controlled qubit(s) so controls default can exclude them
+    let firstControlled = Math.max(0, resolvedQubits - 1);
+    for (const spec of specs) {
+      if (spec.kind !== 'controlled') continue;
+      const existing = existingValues[spec.name] ?? existingCustom[spec.name] ?? existingParams?.[spec.name]
+        ?? existingParams?.controlled ?? existingParams?.target;
+      if (existing !== undefined && existing !== null && !isNaN(Number(existing))) {
+        values[spec.name] = Math.min(resolvedQubits - 1, Math.max(0, Number(existing)));
+      } else if (spec.defaultValue && spec.defaultValue !== 'None' && !isNaN(Number(spec.defaultValue))) {
+        values[spec.name] = Math.min(resolvedQubits - 1, Math.max(0, Number(spec.defaultValue)));
+      } else {
+        values[spec.name] = Math.max(0, resolvedQubits - 1);
+      }
+      firstControlled = values[spec.name];
+    }
+
+    // Third pass: resolve every remaining parameter purely by its `kind` and `defaultValue`
+    for (const spec of specs) {
+      if (spec.kind === 'qubits' || spec.kind === 'controlled') continue;
+
+      let existing = existingValues[spec.name] ?? existingCustom[spec.name] ?? existingParams?.[spec.name];
+      if (existing === undefined) {
+        if (spec.kind === 'targets') existing = existingParams?.targets;
+        else if (spec.kind === 'iterations') existing = existingParams?.iterations ?? existingParams?.k;
+        else if (spec.kind === 'controls') existing = existingParams?.controls ?? existingParams?.control;
+        else if (spec.kind === 'angle') existing = existingParams?.phase ?? existingParams?.alpha;
+        else if (spec.kind === 'order') existing = existingParams?.order;
+      }
+
+      if (spec.kind === 'targets') {
+        if (existing !== undefined && existing !== null) {
+          values[spec.name] = Array.isArray(existing) ? `[${existing.join(', ')}]` : String(existing);
+        } else if (spec.defaultValue) {
+          const v = spec.defaultValue.trim();
+          values[spec.name] = v.startsWith('[') ? v : `[${v}]`;
+        } else {
+          values[spec.name] = '[2]';
+        }
+      } else if (spec.kind === 'controls') {
+        if (Array.isArray(existing) && existing.length > 0) {
+          values[spec.name] = `[${existing.join(', ')}]`;
+        } else if (existing !== undefined && existing !== null && String(existing).trim()) {
+          const s = String(existing).trim();
+          values[spec.name] = s.startsWith('[') ? s : `[${s}]`;
+        } else if (spec.defaultValue && spec.defaultValue !== 'None') {
+          const s = spec.defaultValue.trim();
+          values[spec.name] = s.startsWith('[') ? s : `[${s}]`;
+        } else {
+          const ctrls: number[] = [];
+          for (let i = 0; i < resolvedQubits; i++) {
+            if (i !== firstControlled) ctrls.push(i);
+          }
+          values[spec.name] = `[${(ctrls.length > 0 ? ctrls : [0]).join(', ')}]`;
+        }
+      } else if (spec.kind === 'subqubits') {
+        if (existing !== undefined && existing !== null && !isNaN(Number(existing))) {
+          values[spec.name] = Math.min(resolvedQubits, Math.max(1, Number(existing)));
+        } else if (spec.defaultValue && !isNaN(Number(spec.defaultValue))) {
+          values[spec.name] = Math.min(resolvedQubits, Math.max(1, Number(spec.defaultValue)));
+        } else {
+          values[spec.name] = Math.max(1, Math.min(resolvedQubits, Math.floor(resolvedQubits / 2) || 1));
+        }
+      } else if (spec.kind === 'qubit_index') {
+        if (existing !== undefined && existing !== null && !isNaN(Number(existing))) {
+          values[spec.name] = Math.min(resolvedQubits - 1, Math.max(0, Number(existing)));
+        } else if (spec.defaultValue && !isNaN(Number(spec.defaultValue))) {
+          values[spec.name] = Math.min(resolvedQubits - 1, Math.max(0, Number(spec.defaultValue)));
+        } else {
+          values[spec.name] = 0;
+        }
+      } else if (spec.kind === 'qubit_list') {
+        if (Array.isArray(existing) && existing.length > 0) {
+          values[spec.name] = `[${existing.join(', ')}]`;
+        } else if (existing !== undefined && existing !== null && String(existing).trim()) {
+          const s = String(existing).trim();
+          values[spec.name] = s.startsWith('[') ? s : `[${s}]`;
+        } else if (spec.defaultValue && spec.defaultValue !== 'None') {
+          const s = spec.defaultValue.trim();
+          values[spec.name] = s.startsWith('[') ? s : `[${s}]`;
+        } else {
+          values[spec.name] = resolvedQubits >= 2 ? '[0, 1]' : '[0]';
+        }
+      } else if (spec.kind === 'iterations') {
+        if (existing !== undefined && existing !== null && !isNaN(Number(existing))) {
+          values[spec.name] = Number(existing);
+        } else if (spec.defaultValue && !isNaN(Number(spec.defaultValue))) {
+          values[spec.name] = Number(spec.defaultValue);
+        } else {
+          values[spec.name] = 2;
+        }
+      } else if (spec.kind === 'order') {
+        const defOrd = (spec.defaultValue || '+').replace(/['"]/g, '').trim();
+        const valOrd = (existing ?? defOrd).toString().replace(/['"]/g, '').trim();
+        values[spec.name] = valOrd === '-' ? '-' : '+';
+      } else if (spec.kind === 'angle') {
+        if (Array.isArray(existing) && existing.length > 0) {
+          values[spec.name] = `[${existing.join(', ')}]`;
+        } else {
+          values[spec.name] = (existing !== undefined && existing !== null && String(existing).trim() !== '')
+            ? String(existing).trim()
+            : (spec.defaultValue || 'pi');
+        }
+      } else {
+        if (existing !== undefined && existing !== null && String(existing).trim() !== '') {
+          values[spec.name] = Array.isArray(existing) ? `[${existing.join(', ')}]` : String(existing);
+        } else {
+          values[spec.name] = (spec.defaultValue || '').replace(/^['"]|['"]$/g, '');
+        }
+      }
+    }
+
+    return values;
+  }
+
+  private buildDslParamsFromValues(
+    specs: GateParamSpec[],
+    rawValues: Record<string, any>,
+    n: number,
+    gateType: string
+  ): any {
+    const resolvedByName: Record<string, any> = {};
+    const dslParams: any = {
+      type: gateType,
+      values: resolvedByName,
+      specifiedFields: ['name', ...specs.map(s => `param:${s.name}`)]
+    };
+
+    for (const spec of specs) {
+      const raw = rawValues[spec.name];
+      if (spec.kind === 'qubits') {
+        resolvedByName[spec.name] = n;
+        dslParams[spec.name] = n;
+      } else if (spec.kind === 'targets') {
+        const arr = this.getParsedTargetsFor(spec.name, rawValues);
+        resolvedByName[spec.name] = arr;
+        dslParams[spec.name] = arr;
+        if (dslParams.targets === undefined) dslParams.targets = arr;
+      } else if (spec.kind === 'controls') {
+        const arr = this.getParsedControlsFor(spec.name, rawValues, specs, n);
+        resolvedByName[spec.name] = arr;
+        dslParams[spec.name] = arr;
+        if (dslParams.controls === undefined) dslParams.controls = arr;
+      } else if (spec.kind === 'controlled') {
+        let t = Number(raw);
+        if (isNaN(t) || t < 0 || t >= n) t = Math.max(0, n - 1);
+        resolvedByName[spec.name] = t;
+        dslParams[spec.name] = t;
+        if (dslParams.controlled === undefined) dslParams.controlled = t;
+      } else if (spec.kind === 'subqubits') {
+        let m = Number(raw);
+        if (isNaN(m) || m < 1) m = 1;
+        if (m > n) m = n;
+        resolvedByName[spec.name] = m;
+        dslParams[spec.name] = m;
+      } else if (spec.kind === 'qubit_index') {
+        let q = Number(raw);
+        if (isNaN(q) || q < 0 || q >= n) q = 0;
+        resolvedByName[spec.name] = q;
+        dslParams[spec.name] = q;
+      } else if (spec.kind === 'qubit_list') {
+        const arr = this.getParsedQubitListFor(spec.name, rawValues, n);
+        resolvedByName[spec.name] = arr;
+        dslParams[spec.name] = arr;
+      } else if (spec.kind === 'iterations') {
+        const k = Math.max(1, Number(raw) || 2);
+        resolvedByName[spec.name] = k;
+        dslParams[spec.name] = k;
+        if (dslParams.iterations === undefined) dslParams.iterations = k;
+      } else if (spec.kind === 'order') {
+        const ord = String(raw || '+').trim() === '-' ? '-' : '+';
+        resolvedByName[spec.name] = ord;
+        dslParams[spec.name] = ord;
+        if (dslParams.order === undefined) dslParams.order = ord;
+      } else if (spec.kind === 'angle') {
+        const multi = this.getMultiValueInfo(raw);
+        const angVal = (multi.isMulti && multi.values.length > 0)
+          ? multi.values
+          : ((raw ?? spec.defaultValue ?? 'pi').toString().trim() || 'pi');
+        resolvedByName[spec.name] = angVal;
+        dslParams[spec.name] = angVal;
+        if (dslParams.phase === undefined) dslParams.phase = angVal;
+      } else if (spec.kind === 'list') {
+        const multi = this.getMultiValueInfo(raw);
+        const listVal = multi.values.length > 0 ? multi.values : (raw ?? spec.defaultValue ?? '[]').toString().trim();
+        resolvedByName[spec.name] = listVal;
+        dslParams[spec.name] = listVal;
+      } else {
+        const multi = this.getMultiValueInfo(raw);
+        const resolvedVal = (multi.isMulti && multi.values.length > 0)
+          ? multi.values
+          : (raw ?? spec.defaultValue ?? '').toString().trim();
+        resolvedByName[spec.name] = resolvedVal;
+        dslParams[spec.name] = resolvedVal;
+      }
+    }
+
+    return dslParams;
   }
 
   openDslGatePlacementModal(gate: EdGate) {
     this.selectedGenericGateForPlacement = gate;
-    this.selectedDslGenericType = (gate as any).dslType || gate.name || 'Oracle';
+    this.selectedDslGenericType = (gate as any).dslType || gate.name || '';
+    this.placementParamSpecs = this.dslService.extractGateParameters(gate, this.getAllDbGates());
 
-    // Determinar cúbits por defecto de forma coherente con la compuerta
-    let defaultQubits = 4;
-    if (gate.qubits && gate.qubits > 0 && gate.qubits <= 32) {
-      defaultQubits = gate.qubits;
-    } else if (gate.code) {
-      const nMatch = gate.code.match(/def\s+[a-zA-Z0-9_]+\s*\(\s*n\s*=\s*(\d+)/);
-      if (nMatch && nMatch[1]) {
-        defaultQubits = parseInt(nMatch[1], 10) || 4;
+    const fallbackQubits = gate.qubits && gate.qubits > 0 && gate.qubits <= 32 ? gate.qubits : 4;
+    this.placementParamValues = this.initParamValues(
+      this.placementParamSpecs,
+      (gate as any)?.dslParams || {},
+      fallbackQubits,
+      this.minPlacementQubits
+    );
+    this.dslPlacementQubits = this.getQubitsFromValues(this.placementParamSpecs, this.placementParamValues, fallbackQubits);
+
+    if (this.hasPlacementTargetsAndIterations && !(gate as any)?.dslParams?.iterations) {
+      const iterSpec = this.placementParamSpecs.find(p => p.kind === 'iterations');
+      if (iterSpec) {
+        this.placementParamValues[iterSpec.name] = this.optimalGroverIterations;
       }
     }
-    this.dslPlacementQubits = defaultQubits;
-    this.dslPlacementValue = 2;
 
-    const existingTargets = (gate as any)?.dslParams?.targets ?? (gate as any)?.dslParams?.value;
-    if (existingTargets !== undefined && existingTargets !== null) {
-      if (Array.isArray(existingTargets)) {
-        this.dslPlacementTargetsInput = `[${existingTargets.join(', ')}]`;
-      } else {
-        this.dslPlacementTargetsInput = `[${existingTargets}]`;
-      }
-    } else if (this.isPlacementGroverGate) {
-      // Para Grover, el caso de referencia estándar es 2 estados diana (g_4_2_7)
-      this.dslPlacementTargetsInput = '[2, 7]';
-    } else if (gate.code && /a\s*=\s*(\[?[0-9,\s]+\]?)/.test(gate.code)) {
-      const match = gate.code.match(/a\s*=\s*(\[?[0-9,\s]+\]?)/);
-      if (match && match[1]) {
-        const val = match[1].trim();
-        this.dslPlacementTargetsInput = val.startsWith('[') ? val : `[${val}]`;
-      } else {
-        this.dslPlacementTargetsInput = '[2]';
-      }
-    } else {
-      this.dslPlacementTargetsInput = '[2]';
-    }
-
-    this.dslPlacementAlpha = 'pi';
-    this.dslPlacementTarget = Math.max(0, this.dslPlacementQubits - 1);
-    this.dslPlacementOrder = '+';
-
-    const existingIter = (gate as any)?.dslParams?.iterations ?? (gate as any)?.dslParams?.k;
-    if (existingIter !== undefined && existingIter !== null) {
-      this.dslPlacementIterations = Number(existingIter) || 2;
-    } else if (this.isPlacementGroverGate) {
-      this.dslPlacementIterations = this.optimalGroverIterations;
-    } else {
-      this.dslPlacementIterations = 2;
-    }
-    this.dslPlacementSubValues = '2, 7';
-
-    // Por defecto, sale de forma genérica con el nombre que tenga en el editor
     this.dslPlacementName = this.selectedDslGenericType;
     this.saveAsTemporalGate = false;
     this.temporalGateName = this.dslPlacementName;
     this.showDslPlacementModal = true;
-  }
-
-  updateDslPlacementName() {
-    if (!this.dslPlacementName) {
-      this.dslPlacementName = this.selectedDslGenericType;
-    }
   }
 
   confirmDslGatePlacement() {
@@ -3595,70 +3024,55 @@ plt.show()
     const mainQubit = this.currentStartQubit;
     const col = this.currentColumn;
     const minQ = this.minPlacementQubits;
-    const n = Math.max(minQ, Number(this.dslPlacementQubits) || minQ);
+    const n = Math.max(minQ, this.getQubitsFromValues(this.placementParamSpecs, this.placementParamValues, this.dslPlacementQubits));
+    this.dslPlacementQubits = n;
 
-    const isOracle = this.isPlacementOracleGate;
-    const parsedTargets = isOracle ? this.getParsedPlacementTargets() : [this.dslPlacementValue];
-    const gateValue = isOracle ? parsedTargets : this.dslPlacementValue;
     let gateName = this.dslPlacementName || this.selectedDslGenericType;
     if (this.saveAsTemporalGate && this.temporalGateName && this.temporalGateName.trim()) {
       gateName = this.temporalGateName.trim();
     }
 
-    const activeSpecifiedFields: string[] = ['name'];
-    if (this.isPlacementQubitsGate) activeSpecifiedFields.push('qubits');
-    if (this.isPlacementOracleGate) activeSpecifiedFields.push('targets');
-    if (this.isPlacementRepeatGate) activeSpecifiedFields.push('iterations');
-    if (this.isPlacementMcpGate) {
-      activeSpecifiedFields.push('phase');
-      activeSpecifiedFields.push('targetQubit');
-    }
-    if (this.isPlacementMeasureGate) activeSpecifiedFields.push('order');
-    if (this.isPlacementSubValuesGate) activeSpecifiedFields.push('subValues');
+    const dslParams = this.buildDslParamsFromValues(
+      this.placementParamSpecs,
+      this.placementParamValues,
+      n,
+      this.selectedDslGenericType
+    );
 
-    let targetQubit = Number(this.dslPlacementTarget);
-    if (isNaN(targetQubit) || targetQubit < 0 || targetQubit >= n) {
-      targetQubit = Math.max(0, n - 1);
-    }
-    this.dslPlacementTarget = targetQubit;
-
-    const dslParams = {
-      type: this.selectedDslGenericType,
-      value: gateValue,
-      targets: parsedTargets,
-      target: targetQubit,
-      order: this.dslPlacementOrder,
-      phase: this.dslPlacementAlpha,
-      iterations: this.isPlacementRepeatGate ? (Number(this.dslPlacementIterations) || 2) : undefined,
-      k: this.isPlacementRepeatGate ? (Number(this.dslPlacementIterations) || 2) : undefined,
-      specifiedFields: activeSpecifiedFields
-    };
-
-    const gateCode = this.generateDslGateCode(this.selectedDslGenericType, n, gateName, dslParams);
+    // Adaptar el código de la puerta a partir de su definición cargada de BD (o temporal)
+    const overrideCode = this.selectedGenericGateForPlacement?.isTemporal
+      ? this.selectedGenericGateForPlacement?.code
+      : undefined;
+    const gateCode = this.dslService.adaptGateCode(
+      this.selectedDslGenericType,
+      n,
+      gateName,
+      dslParams,
+      this.getAllDbGates(),
+      overrideCode
+    );
 
     // Configurar la puerta genérica seleccionada con n cúbits y sus parámetros
     const configuredGate = new EdGate(gateName, n);
     configuredGate.code = gateCode;
     configuredGate.description = `${this.selectedDslGenericType} (${n} qubits)`;
-    (configuredGate as any).isDslGeneric = true;
-    (configuredGate as any).isGeneric = true;
-    (configuredGate as any).dslType = this.selectedDslGenericType;
-    (configuredGate as any).dslParams = dslParams;
-    (configuredGate as any).specifiedFields = activeSpecifiedFields;
+    configuredGate.isDslGeneric = true;
+    configuredGate.isGeneric = true;
+    configuredGate.isBasicGate = Boolean(this.selectedGenericGateForPlacement?.isBasicGate);
+    configuredGate.dslType = this.selectedDslGenericType;
+    configuredGate.dslParams = dslParams;
+    configuredGate.specifiedFields = dslParams.specifiedFields;
 
     if (this.saveAsTemporalGate) {
-      (configuredGate as any).isTemporal = true;
+      configuredGate.isTemporal = true;
       this.saveTemporalGate(configuredGate);
       this.saveAsTemporalGate = false;
       this.temporalGateName = '';
     }
 
     this.selectedGate = configuredGate;
-
-    // Cerrar el modal de configuración de la compuerta genérica
     this.showDslPlacementModal = false;
 
-    // Si el circuito no tiene suficientes cúbits, ampliarlo
     const minRequired = Math.max(this.circuit.qubits.length, n, mainQubit + n);
     if (minRequired > this.circuit.qubits.length) {
       if (this.qubitsConfiguration) {
@@ -3669,92 +3083,18 @@ plt.show()
     }
 
     if (n === 1) {
-      // 1 solo cúbit: colocar directamente
       this.placeGate(mainQubit, col);
       this.currentStartQubit = null;
       this.currentColumn = null;
       return;
     }
 
-    // Más de 1 cúbit: abrir el modal de Qubit placement ("Consecutive" o "Specify qubits")
     this.pendingColumn = col;
     this.showPlacementChoiceModal = true;
   }
 
   cancelDslPlacement() {
     this.showDslPlacementModal = false;
-  }
-
-  generateDslGateCode(type: string, n: number, gateName: string, params?: any): string {
-    const rawName = (gateName || type).replace(/[^a-zA-Z0-9_]/g, '_');
-    const fnName = this.getSafeFunctionName(gateName || type);
-    const rawTargets = params?.targets ?? params?.value ?? this.getParsedPlacementTargets();
-    let targetsArr: number[] = [2];
-    if (Array.isArray(rawTargets)) {
-      targetsArr = rawTargets;
-    } else if (rawTargets !== undefined && rawTargets !== null) {
-      const s = rawTargets.toString().replace(/[\[\]]/g, '');
-      const parsed = s.split(',').map((x: string) => parseInt(x.trim(), 10)).filter((x: number) => !isNaN(x));
-      if (parsed.length > 0) targetsArr = parsed;
-    }
-    const targetsStr = `[${targetsArr.join(', ')}]`;
-
-    const baseGate = this.basicGates?.find(g => g.name === type || g.name === gateName)
-      || this.dslGenericGates.find(g => g.name === type || g.name === gateName || (type === '0' && (g.name === '0' || g.name === 'Subcircuito_0')))
-      || this.temporalGates?.find(g => g.name === type || g.name === gateName)
-      || this.customizedGates.find(g => g.name === type || g.name === gateName)
-      || this.circuit?.qubits.flatMap(q => q.gates).find(g => g && (g.name === type || g.name === gateName))
-      || this.selectedGenericGateForPlacement;
-    if (baseGate && baseGate.code && baseGate.code.trim()) {
-      let code = this.sanitizePythonGateDef(baseGate.code);
-      const existingFn = this.extractFunctionName(code);
-      if (existingFn && existingFn !== fnName && !fnName.includes(existingFn)) {
-        code = code.replace(new RegExp(`def\\s+${existingFn}\\b`), `def ${fnName}`);
-      }
-      code = code.replace(/def\s+([A-Za-z0-9_]+)\s*\(\s*n\s*=\s*\d+/g, `def $1(n = ${n}`);
-      if (code.includes('a =') || code.includes('a=')) {
-        code = code.replace(/a\s*=\s*\[?[0-9,\s]*\]?/g, `a = ${targetsStr}`);
-      } else if (code.includes('m =')) {
-        if (type === 'Oracle' || gateName === 'Oracle' || this.isPlacementOracleGate) {
-          code = code.replace(/m\s*=\s*\d+/g, `a = ${targetsStr}`);
-          code = code.replace(/def\s+([A-Za-z0-9_]+)\s*\(\s*n\s*=\s*\d+\s*,\s*m\s*=\s*\d+\s*\)/g, `def $1(n = ${n}, a = ${targetsStr})`);
-        } else {
-          const m = params?.value ?? this.dslPlacementValue ?? 2;
-          code = code.replace(/m\s*=\s*\d+/g, `m = ${m}`);
-        }
-      }
-      const kVal = params?.iterations ?? params?.k ?? this.dslPlacementIterations ?? 2;
-      if (code.includes('k =') || code.includes('k=')) {
-        code = code.replace(/k\s*=\s*\d+/g, `k = ${kVal}`);
-      }
-      code = code.replace(/for\s+_\s+in\s+range\(\s*\d+\s*\):/g, `for _ in range(${kVal}):`);
-
-      if ((type === 'MCP' || gateName === 'MCP' || this.isPlacementMcpGate) && params?.target !== undefined) {
-        code = code.replace(/target\s*=\s*[^\\n]+/g, `target = ${params.target}`);
-      }
-      if ((type === 'MCP' || gateName === 'MCP' || this.isPlacementMcpGate) && params?.phase !== undefined) {
-        code = code.replace(/U\.mcp\(\s*[^,]+\s*,/g, `U.mcp(${params.phase}, `);
-      }
-
-      return code;
-    }
-
-    if (type === 'MCP' || gateName === 'MCP' || this.isPlacementMcpGate) {
-      const targetVal = params?.target ?? this.dslPlacementTarget ?? (n - 1);
-      const phaseVal = params?.phase ?? this.dslPlacementAlpha ?? 'pi';
-      return `def ${fnName}(n = ${n}) : \n\tU = QuantumCircuit(n, name="${rawName}")\n\ttarget = ${targetVal}\n\tcontrols = [i for i in range(n) if i != target]\n\tU.mcp(${phaseVal}, controls, target)\n\treturn U.to_gate()\n`;
-    }
-
-    if (type === 'Grover' || gateName === 'Grover' || this.isPlacementGroverGate) {
-      const kVal = params?.iterations ?? params?.k ?? this.dslPlacementIterations ?? 2;
-      return `def ${fnName}(n = ${n}, a = ${targetsStr}, k = ${kVal}) : \n\tU = QuantumCircuit(n, name="${rawName}")\n\tfor i in range(n): U.h(i)\n\ttargets = a if isinstance(a, list) else [a]\n\ttarget = n - 1\n\tcontrols = [i for i in range(n) if i != target]\n\tfor _ in range(k):\n\t\tfor m in targets:\n\t\t\tfor i in range(n):\n\t\t\t\tif ((m >> i) & 1) == 0: U.x(i)\n\t\t\tU.mcp(pi, controls, target)\n\t\t\tfor i in range(n):\n\t\t\t\tif ((m >> i) & 1) == 0: U.x(i)\n\t\tfor i in range(n): U.h(i)\n\t\tfor i in range(n): U.x(i)\n\t\tU.mcp(pi, controls, target)\n\t\tfor i in range(n): U.x(i)\n\t\tfor i in range(n): U.h(i)\n\treturn U.to_gate()\n`;
-    }
-
-    if (type === 'Oracle' || gateName === 'Oracle' || this.isPlacementOracleGate) {
-      return `def ${fnName}(n = ${n}, a = ${targetsStr}) : \n\tU = QuantumCircuit(n, name="${rawName}")\n\ttargets = a if isinstance(a, list) else [a]\n\ttarget = n - 1\n\tcontrols = [i for i in range(n) if i != target]\n\tfor m in targets:\n\t\tfor i in range(n):\n\t\t\tif ((m >> i) & 1) == 0: U.x(i)\n\t\tU.mcp(pi, controls, target)\n\t\tfor i in range(n):\n\t\t\tif ((m >> i) & 1) == 0: U.x(i)\n\treturn U.to_gate()\n`;
-    }
-
-    return `def ${fnName}(n = ${n}) : \n\tU = QuantumCircuit(n, name="${rawName}")\n\treturn U.to_gate()\n`;
   }
 
   // --- MÉTODOS PARA PUERTAS TEMPORALES (TEMPORAL GATES) ---
@@ -3834,7 +3174,6 @@ plt.show()
   }
 
   selectTemporalGate(gate: EdGate) {
-    this.gateMselected = false;
     if (this.selectedGate === gate) {
       this.selectedGate = undefined;
     } else {
@@ -3848,10 +3187,10 @@ plt.show()
 
   viewTemporalGateCode(gate: EdGate) {
     if (!gate.code || !gate.code.trim()) {
-      const dslType = (gate as any).dslType || gate.name;
+      const dslType = gate.dslType || gate.name || '';
       const n = gate.qubits || 1;
-      const params = (gate as any).dslParams || {};
-      gate.code = this.generateDslGateCode(dslType, n, gate.name || dslType, params);
+      const params = gate.dslParams || {};
+      gate.code = this.dslService.adaptGateCode(dslType, n, gate.name || dslType, params, this.getAllDbGates());
     }
     this.selectedGate = gate;
     this.modalCodigoGate = true;
@@ -3860,69 +3199,32 @@ plt.show()
 
   openEditTemporalGateModal(gate: EdGate) {
     this.editingTemporalGate = gate;
+    this.editingTemporalParamSpecs = this.dslService.extractGateParameters(gate, this.getAllDbGates());
     this.editingTemporalGateName = gate.name || '';
-    this.editingTemporalGateQubits = gate.qubits || 1;
-    const p = (gate as any).dslParams || {};
-    const targets = p.targets ?? p.value;
-    if (Array.isArray(targets)) {
-      this.editingTemporalGateTargets = `[${targets.join(', ')}]`;
-    } else if (targets !== undefined && targets !== null) {
-      this.editingTemporalGateTargets = String(targets);
-    } else {
-      this.editingTemporalGateTargets = '';
-    }
-    this.editingTemporalGateIterations = p.iterations ?? p.k ?? 2;
-    this.editingTemporalGatePhase = p.phase || 'pi';
-    this.editingTemporalGateTargetQubit = p.target !== undefined ? p.target : Math.max(0, (gate.qubits || 1) - 1);
-    this.editingTemporalGateOrder = p.order || '+';
-    this.editingTemporalGateSubValues = p.subValues || '2, 7';
-
-    // Asegurar que specifiedFields esté inicializado
-    if (!(gate as any).specifiedFields && (gate as any).dslParams?.specifiedFields) {
-      (gate as any).specifiedFields = [...(gate as any).dslParams.specifiedFields];
-    } else if (!(gate as any).specifiedFields) {
-      const fields: string[] = ['name'];
-      if (this.canEditTemporalField('qubits')) fields.push('qubits');
-      if (this.canEditTemporalField('targets')) fields.push('targets');
-      if (this.canEditTemporalField('iterations')) fields.push('iterations');
-      if (this.canEditTemporalField('phase')) { fields.push('phase'); fields.push('targetQubit'); }
-      if (this.canEditTemporalField('order')) fields.push('order');
-      if (this.canEditTemporalField('subValues')) fields.push('subValues');
-      (gate as any).specifiedFields = fields;
-    }
-
+    const minQ = this.minEditingTemporalQubits;
+    this.editingTemporalParamValues = this.initParamValues(
+      this.editingTemporalParamSpecs,
+      (gate as any).dslParams || {},
+      gate.qubits || minQ,
+      minQ
+    );
+    this.editingTemporalGateQubits = this.getQubitsFromValues(
+      this.editingTemporalParamSpecs,
+      this.editingTemporalParamValues,
+      gate.qubits || minQ
+    );
     this.onEditingTemporalGateParamChange();
     this.showEditTemporalGateModal = true;
   }
 
   onEditingTemporalGateParamChange() {
     if (!this.editingTemporalGate) return;
-    const n = this.canEditTemporalField('qubits')
-      ? Math.max(1, Number(this.editingTemporalGateQubits) || 1)
-      : (this.editingTemporalGate.qubits || 1);
-    const name = (this.editingTemporalGateName || this.editingTemporalGate.name || 'Gate').trim();
-    const dslType = (this.editingTemporalGate as any).dslType || this.editingTemporalGate.name;
-
-    let parsedTargets: any = undefined;
-    if (this.editingTemporalGateTargets && this.editingTemporalGateTargets.trim()) {
-      const raw = this.editingTemporalGateTargets.replace(/[\[\]]/g, '');
-      const arr = raw.split(',').map((s: string) => parseInt(s.trim(), 10)).filter((x: number) => !isNaN(x));
-      if (arr.length > 0) parsedTargets = arr;
-    }
-
-    const params = {
-      ...((this.editingTemporalGate as any).dslParams || {}),
-      targets: parsedTargets,
-      value: parsedTargets ? parsedTargets : (this.editingTemporalGate as any).dslParams?.value,
-      iterations: Number(this.editingTemporalGateIterations) || 2,
-      k: Number(this.editingTemporalGateIterations) || 2,
-      phase: this.editingTemporalGatePhase,
-      target: Number(this.editingTemporalGateTargetQubit) || (n - 1),
-      order: this.editingTemporalGateOrder,
-      subValues: this.editingTemporalGateSubValues
-    };
-
-    this.editingTemporalGatePreviewCode = this.generateDslGateCode(dslType, n, name, params);
+    this.editingTemporalGateQubits = this.clampParamValues(
+      this.editingTemporalParamSpecs,
+      this.editingTemporalParamValues,
+      this.minEditingTemporalQubits,
+      this.editingTemporalGate.qubits || 1
+    );
   }
 
   saveEditedTemporalGate() {
@@ -3932,35 +3234,29 @@ plt.show()
       alert('Please enter a gate name.');
       return;
     }
-    const n = this.canEditTemporalField('qubits')
-      ? Math.max(1, Number(this.editingTemporalGateQubits) || 1)
-      : (this.editingTemporalGate.qubits || 1);
+    const n = this.getQubitsFromValues(
+      this.editingTemporalParamSpecs,
+      this.editingTemporalParamValues,
+      this.editingTemporalGate.qubits || 1
+    );
     const oldName = this.editingTemporalGate.name;
+    const dslType = this.editingTemporalGate.dslType || this.editingTemporalGate.name || '';
 
-    let parsedTargets: number[] | undefined;
-    if (this.editingTemporalGateTargets && this.editingTemporalGateTargets.trim()) {
-      const raw = this.editingTemporalGateTargets.replace(/[\[\]]/g, '');
-      parsedTargets = raw.split(',').map((s: string) => parseInt(s.trim(), 10)).filter((x: number) => !isNaN(x));
-      if (parsedTargets.length === 0) parsedTargets = undefined;
-    }
+    const updatedParams = this.buildDslParamsFromValues(
+      this.editingTemporalParamSpecs,
+      this.editingTemporalParamValues,
+      n,
+      dslType
+    );
 
-    const activeFields = (this.editingTemporalGate as any).specifiedFields || ['name'];
-
-    const updatedParams = {
-      ...((this.editingTemporalGate as any).dslParams || {}),
-      targets: parsedTargets,
-      value: parsedTargets ? parsedTargets : (this.editingTemporalGate as any).dslParams?.value,
-      iterations: Number(this.editingTemporalGateIterations) || 2,
-      k: Number(this.editingTemporalGateIterations) || 2,
-      phase: this.editingTemporalGatePhase,
-      target: Number(this.editingTemporalGateTargetQubit) || (n - 1),
-      order: this.editingTemporalGateOrder,
-      subValues: this.editingTemporalGateSubValues,
-      specifiedFields: activeFields
-    };
-
-    const dslType = (this.editingTemporalGate as any).dslType || this.editingTemporalGate.name;
-    const newCode = this.generateDslGateCode(dslType, n, newName, updatedParams);
+    const newCode = this.dslService.adaptGateCode(
+      dslType,
+      n,
+      newName,
+      updatedParams,
+      this.getAllDbGates(),
+      this.editingTemporalGate.code
+    );
 
     this.editingTemporalGate.name = newName;
     this.editingTemporalGate.qubits = n;
@@ -3971,7 +3267,7 @@ plt.show()
     (this.editingTemporalGate as any).isTemporal = true;
     (this.editingTemporalGate as any).isGeneric = true;
     (this.editingTemporalGate as any).isDslGeneric = true;
-    (this.editingTemporalGate as any).specifiedFields = activeFields;
+    (this.editingTemporalGate as any).specifiedFields = updatedParams.specifiedFields;
 
     if (this.circuit) {
       for (const q of this.circuit.qubits) {
@@ -3980,7 +3276,7 @@ plt.show()
             g.name = newName;
             g.code = newCode;
             (g as any).dslParams = updatedParams;
-            (g as any).specifiedFields = activeFields;
+            (g as any).specifiedFields = updatedParams.specifiedFields;
           }
         }
       }
@@ -4048,105 +3344,21 @@ plt.show()
     this.showDeleteAllTemporalModal = false;
   }
 
-  canEditTemporalField(field: string): boolean {
-    if (!this.editingTemporalGate) return false;
-
-    // 1. Si la compuerta guardó qué campos fueron especificados al configurarla:
-    const specified = (this.editingTemporalGate as any).specifiedFields ||
-                      (this.editingTemporalGate as any).dslParams?.specifiedFields;
-    if (Array.isArray(specified) && specified.length > 0) {
-      return specified.includes(field);
-    }
-
-    // 2. Fallback inteligente para compuertas guardadas previamente sin specifiedFields explícito:
-    if (field === 'name') return true;
-
-    const p = (this.editingTemporalGate as any).dslParams || {};
-    const type = ((this.editingTemporalGate as any).dslType || this.editingTemporalGate.name || '').toLowerCase();
-    const dslExpr = (((this.editingTemporalGate as any).dslExpression || '') as string).toLowerCase().trim();
-
-    if (field === 'targets') {
-      return p.targets !== undefined || p.value !== undefined || this.isEditingTemporalOracleGate();
-    }
-    if (field === 'iterations') {
-      return p.iterations !== undefined || p.k !== undefined || this.isEditingTemporalRepeatGate();
-    }
-    if (field === 'phase' || field === 'targetQubit') {
-      return (type === 'mcp' || dslExpr.startsWith('mcp(')) && !type.includes('grover') && !type.includes('diffuser');
-    }
-    if (field === 'order') {
-      return (type === 'measure' || dslExpr.startsWith('m(')) && !type.includes('grover');
-    }
-    if (field === 'subValues') {
-      return (type === '0' || type === 'sub_0') && !type.includes('grover');
-    }
-    if (field === 'qubits') {
-      if (dslExpr && !/\bn\b/i.test(dslExpr)) return false;
-      if (p.targets !== undefined || p.iterations !== undefined) {
-        if (!dslExpr.includes('(n') && !dslExpr.includes('n,')) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    return false;
-  }
-
   getTemporalGateSpecs(gate: EdGate): string {
     const p = (gate as any).dslParams || {};
     const type = (gate as any).dslType || gate.name;
     const parts: string[] = [`Type: ${type}`];
-    const specified = (gate as any).specifiedFields || p.specifiedFields;
-    if (!specified || specified.includes('qubits')) {
-      parts.push(`n: ${gate.qubits}`);
+
+    if (p.values && typeof p.values === 'object' && Object.keys(p.values).length > 0) {
+      for (const [k, v] of Object.entries(p.values)) {
+        if (v !== undefined && v !== null && String(v).trim() !== '') {
+          parts.push(`${k}: ${Array.isArray(v) ? `[${v.join(', ')}]` : v}`);
+        }
+      }
+      return parts.join(' | ');
     }
-    const targets = p.targets ?? p.value;
-    if (targets !== undefined && targets !== null && (!specified || specified.includes('targets'))) {
-      parts.push(`a: ${Array.isArray(targets) ? `[${targets.join(', ')}]` : targets}`);
-    }
-    if ((p.iterations !== undefined || p.k !== undefined) && (!specified || specified.includes('iterations'))) {
-      parts.push(`k: ${p.iterations ?? p.k}`);
-    }
-    if (p.phase && (!specified || specified.includes('phase'))) {
-      parts.push(`phase: ${p.phase}`);
-    }
+
+    parts.push(`n: ${gate.qubits}`);
     return parts.join(' | ');
-  }
-
-  isEditingTemporalOracleGate(): boolean {
-    if (!this.editingTemporalGate) return false;
-    const type = ((this.editingTemporalGate as any).dslType || this.editingTemporalGate.name || '').toLowerCase();
-    const code = (this.editingTemporalGate.code || '').toLowerCase();
-    const p = (this.editingTemporalGate as any).dslParams || {};
-    return type.includes('oracle') || type.includes('grover') || p.targets !== undefined || p.value !== undefined || code.includes('a =') || code.includes('m =') || code.includes('targets');
-  }
-
-  isEditingTemporalRepeatGate(): boolean {
-    if (!this.editingTemporalGate) return false;
-    const type = ((this.editingTemporalGate as any).dslType || this.editingTemporalGate.name || '').toLowerCase();
-    const code = (this.editingTemporalGate.code || '').toLowerCase();
-    const p = (this.editingTemporalGate as any).dslParams || {};
-    return type.includes('grover') || p.iterations !== undefined || p.k !== undefined || code.includes('k =') || code.includes('range(k)');
-  }
-
-  isEditingTemporalMcpGate(): boolean {
-    if (!this.editingTemporalGate) return false;
-    const type = ((this.editingTemporalGate as any).dslType || this.editingTemporalGate.name || '').toLowerCase();
-    const dslExpr = (((this.editingTemporalGate as any).dslExpression || '') as string).toLowerCase().trim();
-    if (type.includes('grover') || type.includes('diffuser') || type.includes('oracle')) {
-      return false;
-    }
-    return type === 'mcp' || dslExpr.startsWith('mcp(') || (dslExpr.includes('mcp(') && !dslExpr.includes('o(') && !dslExpr.includes('d('));
-  }
-
-  isEditingTemporalMeasureGate(): boolean {
-    if (!this.editingTemporalGate) return false;
-    const type = ((this.editingTemporalGate as any).dslType || this.editingTemporalGate.name || '').toLowerCase();
-    const dslExpr = (((this.editingTemporalGate as any).dslExpression || '') as string).toLowerCase().trim();
-    if (type.includes('grover') || type.includes('diffuser') || type.includes('oracle')) {
-      return false;
-    }
-    return type === 'measure' || dslExpr.startsWith('m(') || (dslExpr.includes('m(') && !dslExpr.includes('o(') && !dslExpr.includes('d('));
   }
 }

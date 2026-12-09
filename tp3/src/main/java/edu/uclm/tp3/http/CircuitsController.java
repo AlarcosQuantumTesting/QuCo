@@ -19,7 +19,7 @@ import org.springframework.http.ResponseEntity;
 
 @RestController
 @RequestMapping("circuits")
-@CrossOrigin(origins = "http://localhost:4200", allowCredentials = "true")
+@CrossOrigin(originPatterns = "*", allowCredentials = "true")
 public class CircuitsController {
 
     @Autowired

@@ -85,6 +85,12 @@ public class EdGate {
 
     @Transient
     private java.util.Map<String, Object> dslParams;
+    @Transient
+    private Boolean isGeneric;
+    @Transient
+    private Boolean isBasicGate;
+    @Transient
+    private Boolean isDslGeneric;
 
     public java.util.Map<String, Object> getDslParams() {
         return dslParams;
@@ -92,5 +98,29 @@ public class EdGate {
 
     public void setDslParams(java.util.Map<String, Object> dslParams) {
         this.dslParams = dslParams;
+    }
+
+    public Boolean getIsGeneric() {
+        return isGeneric;
+    }
+
+    public void setIsGeneric(Boolean isGeneric) {
+        this.isGeneric = isGeneric;
+    }
+
+    public Boolean getIsBasicGate() {
+        return isBasicGate;
+    }
+
+    public void setIsBasicGate(Boolean isBasicGate) {
+        this.isBasicGate = isBasicGate;
+    }
+
+    public Boolean getIsDslGeneric() {
+        return isDslGeneric;
+    }
+
+    public void setIsDslGeneric(Boolean isDslGeneric) {
+        this.isDslGeneric = isDslGeneric;
     }
 }

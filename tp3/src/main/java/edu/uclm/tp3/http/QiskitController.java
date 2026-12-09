@@ -3,6 +3,7 @@ package edu.uclm.tp3.http;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -26,7 +27,7 @@ import edu.uclm.tp3.qiskit.NewQiskitCoder;
 @RequestMapping("qiskit")
 @CrossOrigin("*")
 public class QiskitController {
-	
+
 	@Autowired
 	private NewQiskitCoder coder;
 
@@ -40,46 +41,83 @@ public class QiskitController {
 
 	@GetMapping("/getBasicGates")
 	public List<QiskitCode> getBasicGates() {
-		return this.qiskitCodeDao.findAll().stream()
-			.filter(c -> "genericBasic".equalsIgnoreCase(c.getType()))
-			.toList();
+		return this.qiskitCodeDao.findByTypeIgnoreCase("genericBasic");
+	}
+
+	@GetMapping("/getGenericGates")
+	public List<QiskitCode> getGenericGates() {
+		return this.qiskitCodeDao.findByTypeIgnoreCase("generic");
 	}
 
 	@DeleteMapping("/deleteGate/{name}")
 	public void deleteGate(@PathVariable String name) {
+		Optional<QiskitCode> existing = this.qiskitCodeDao.findById(name);
+		if (existing.isPresent() && "genericBasic".equalsIgnoreCase(existing.get().getType())) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Built-in basic gates cannot be deleted");
+		}
 		try {
 			this.qiskitCodeDao.deleteById(name);
 		} catch (Exception e) {
-			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No se ha podido eliminar la puerta personalizada");
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Could not delete gate: " + name);
 		}
 	}
 
-	@SuppressWarnings("unchecked")
 	@PostMapping("/saveCode")
-	public void saveCode(@RequestBody Map<String, Object> info) {
+	public QiskitCode saveCode(@RequestBody Map<String, Object> info) {
+		if (info == null || info.get("name") == null || info.get("name").toString().trim().isEmpty()) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Gate name is required");
+		}
+
 		QiskitCode code = new QiskitCode();
-		code.setName(info.get("name").toString());
-		code.setDescription(info.get("description").toString());
-		code.setFunction((boolean) info.get("isFunction"));
-		List<String> lines = (List<String>) info.get("lines");
-		StringBuilder sb = new StringBuilder();
-		for (String line : lines)
-			sb.append(line).append("\n");
-		code.setCode(sb.toString());
-		code.setQubits((Integer) info.get("qubits"));
-		if (info.containsKey("isGeneric")) {
+		code.setName(info.get("name").toString().trim());
+		code.setDescription(info.get("description") != null ? info.get("description").toString() : "");
+
+		Object isFnObj = info.get("isFunction");
+		if (isFnObj == null) {
+			isFnObj = info.get("function");
+		}
+		code.setFunction(isFnObj != null && Boolean.parseBoolean(isFnObj.toString()));
+
+		if (info.get("lines") instanceof List<?> lines) {
+			StringBuilder sb = new StringBuilder();
+			for (Object line : lines) {
+				sb.append(line != null ? line.toString() : "").append("\n");
+			}
+			code.setCode(sb.toString());
+		} else if (info.get("code") != null) {
+			code.setCode(info.get("code").toString());
+		} else {
+			code.setCode("");
+		}
+
+		Object qubitsObj = info.get("qubits");
+		if (qubitsObj instanceof Number num) {
+			code.setQubits(num.intValue());
+		} else if (qubitsObj != null) {
+			try {
+				code.setQubits(Integer.parseInt(qubitsObj.toString()));
+			} catch (NumberFormatException e) {
+				code.setQubits(1);
+			}
+		} else {
+			code.setQubits(1);
+		}
+
+		if (info.containsKey("isGeneric") && info.get("isGeneric") != null) {
 			code.setGeneric(Boolean.parseBoolean(info.get("isGeneric").toString()));
-		} else if (info.containsKey("generic")) {
+		} else if (info.containsKey("generic") && info.get("generic") != null) {
 			code.setGeneric(Boolean.parseBoolean(info.get("generic").toString()));
 		}
-		if (info.containsKey("type") && info.get("type") != null) {
-			code.setType(info.get("type").toString());
+
+		if (info.containsKey("type") && info.get("type") != null && !info.get("type").toString().trim().isEmpty()) {
+			code.setType(info.get("type").toString().trim());
 		} else {
 			code.setType(code.isGeneric() ? "generic" : "custom");
 		}
-		this.qiskitCodeDao.save(code);
+
+		return this.qiskitCodeDao.save(code);
 	}
-	
+
 	@SuppressWarnings("unchecked")
 	@PutMapping("/getCode")
 	public Map<String, String> getCode(@RequestBody Map<String, Object> info) {
@@ -102,9 +140,9 @@ public class QiskitController {
 			Object receivedMatrixes = info.get("matrix");
 
 			String code = this.coder.getCode(receivedMatrixes, inputQubits, qubits, domain, reduce, template, functionName);
-			String expected = this.coder.getExpected(receivedMatrixes, qubits-inputQubits);
+			String expected = this.coder.getExpected(receivedMatrixes, qubits - inputQubits);
 			code = code.replace("#EXPECTED#", "expected = " + expected);
-			Map<String, String> result = new HashMap<>();			
+			Map<String, String> result = new HashMap<>();
 			result.put("code", code);
 			return result;
 		} catch (Exception e) {

@@ -1,9 +1,8 @@
 /**
- * Modelo de componentes cuánticos y AST para el lenguaje Quantum DSL.
- * Especificación de componentes y puertas genéricas cuánticas.
+ * AST model for the QuCo Quantum Component DSL.
  */
 
-export type ASTNodeType = 'SEQUENCE' | 'REPEAT' | 'CALL' | 'ASSIGNMENT' | 'IDENT';
+export type ASTNodeType = 'SEQUENCE' | 'TENSOR' | 'REPEAT' | 'TARGET' | 'CALL' | 'ASSIGNMENT' | 'IDENT';
 
 export interface ASTNode {
   type: ASTNodeType;
@@ -12,6 +11,23 @@ export interface ASTNode {
 export interface SequenceNode extends ASTNode {
   type: 'SEQUENCE';
   children: ASTNode[];
+}
+
+export interface TensorNode extends ASTNode {
+  type: 'TENSOR';
+  children: ASTNode[];
+}
+
+export interface RangeArg {
+  type: 'RANGE';
+  start: any;
+  end: any;
+}
+
+export interface TargetNode extends ASTNode {
+  type: 'TARGET';
+  body: ASTNode;
+  qubits: any;
 }
 
 export interface RepeatNode extends ASTNode {
@@ -41,39 +57,28 @@ export function isIdentNode(value: any): value is IdentNode {
   return value !== null && typeof value === 'object' && value.type === 'IDENT' && typeof value.name === 'string';
 }
 
-/**
- * Representación de una puerta atómica en una columna concreta
- */
-export interface GatePlacement {
-  name: string;
-  qubit: number;
-  columnIndex: number;
-  qubitsCount?: number;
-  targetQubits?: number[];
-  parentQubit?: number;
-  description?: string;
-  pythonCode?: string;
+export function isRangeArg(value: any): value is RangeArg {
+  return value !== null && typeof value === 'object' && value.type === 'RANGE';
 }
 
-/**
- * Resultado de instanciar un componente o circuito completo
- */
-export interface InstantiatedCircuit {
-  name: string;
-  qubits: number;
-  columns: number;
-  gates: GatePlacement[];
-  qiskitCode: string;
-  modularQiskitCode?: string;
-  astSummary: string;
-  variables?: string[];
-}
+export type GateParamKind =
+  | 'qubits'
+  | 'subqubits'
+  | 'qubit_list'
+  | 'qubit_index'
+  | 'targets'
+  | 'iterations'
+  | 'angle'
+  | 'controls'
+  | 'controlled'
+  | 'order'
+  | 'number'
+  | 'list'
+  | 'string';
 
-/**
- * Interfaz para la descripción de un componente cuántico
- */
-export interface ComponentDescription {
-  type: 'PRIMITIVE_CODE' | 'COMPOSITE_DSL';
-  source: string;
-  instantiate(n: number, ...args: any[]): InstantiatedCircuit;
+export interface GateParamSpec {
+  name: string;
+  kind: GateParamKind;
+  defaultValue: string;
+  label: string;
 }

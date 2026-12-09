@@ -1,21 +1,24 @@
-import { ASTNode, AssignmentNode, CallNode, IdentNode, RepeatNode, SequenceNode } from './quantum-dsl.model';
+import { ASTNode, AssignmentNode, CallNode, IdentNode, isIdentNode, RangeArg, RepeatNode, SequenceNode, TargetNode, TensorNode } from './quantum-dsl.model';
 
 export type TokenType =
   | 'IDENTIFIER'
   | 'NUMBER'
   | 'STRING'
-  | 'DOT'        // · or * or .
-  | 'LBRACKET'   // [
-  | 'RBRACKET'   // ]
-  | 'LBRACE'     // {
-  | 'RBRACE'     // }
-  | 'LPAREN'     // (
-  | 'RPAREN'     // )
-  | 'COMMA'      // ,
-  | 'EQUALS'     // =
-  | 'PLUS'       // +
-  | 'MINUS'      // -
-  | 'SLASH'      // /
+  | 'DOT'       // · or • or *
+  | 'TENSOR'    // ⊗ or ||
+  | 'AT'        // @
+  | 'DOTDOT'    // ..
+  | 'LBRACKET'  // [
+  | 'RBRACKET'  // ]
+  | 'LBRACE'    // {
+  | 'RBRACE'    // }
+  | 'LPAREN'    // (
+  | 'RPAREN'    // )
+  | 'COMMA'     // ,
+  | 'EQUALS'    // =
+  | 'PLUS'      // +
+  | 'MINUS'     // -
+  | 'SLASH'     // /
   | 'EOF';
 
 export interface Token {
@@ -34,15 +37,23 @@ export class QuantumDslLexer {
     while (this.pos < this.input.length) {
       const char = this.input[this.pos];
 
-      // Whitespace
       if (/\s/.test(char)) {
         this.pos++;
         continue;
       }
 
-      // Operators & delimiters
-      if (char === '·' || char === '•') {
+      if (char === '·' || char === '•' || char === '*') {
         tokens.push({ type: 'DOT', value: char, pos: this.pos++ });
+      } else if (char === '⊗') {
+        tokens.push({ type: 'TENSOR', value: char, pos: this.pos++ });
+      } else if (char === '|' && this.input[this.pos + 1] === '|') {
+        tokens.push({ type: 'TENSOR', value: '||', pos: this.pos });
+        this.pos += 2;
+      } else if (char === '@') {
+        tokens.push({ type: 'AT', value: char, pos: this.pos++ });
+      } else if (char === '.' && this.input[this.pos + 1] === '.') {
+        tokens.push({ type: 'DOTDOT', value: '..', pos: this.pos });
+        this.pos += 2;
       } else if (char === '=') {
         tokens.push({ type: 'EQUALS', value: char, pos: this.pos++ });
       } else if (char === '(') {
@@ -72,18 +83,26 @@ export class QuantumDslLexer {
         while (this.pos < this.input.length && this.input[this.pos] !== quote) {
           strVal += this.input[this.pos++];
         }
-        if (this.pos < this.input.length) this.pos++;
+        if (this.pos >= this.input.length) {
+          throw new Error(`Unterminated string literal at position ${start}`);
+        }
+        this.pos++;
         tokens.push({ type: 'STRING', value: strVal, pos: start });
       } else if (/[0-9]/.test(char)) {
-        // Number
         const start = this.pos;
         let numStr = '';
-        while (this.pos < this.input.length && /[0-9\.]/.test(this.input[this.pos])) {
-          numStr += this.input[this.pos++];
+        while (this.pos < this.input.length) {
+          const c = this.input[this.pos];
+          if (/[0-9]/.test(c)) {
+            numStr += this.input[this.pos++];
+          } else if (c === '.' && this.input[this.pos + 1] !== '.') {
+            numStr += this.input[this.pos++];
+          } else {
+            break;
+          }
         }
         tokens.push({ type: 'NUMBER', value: numStr, pos: start });
       } else if (/[a-zA-Z_√]/.test(char)) {
-        // Identifier (supports quantum gate notation e.g. √X, S^-1, X^½, Y^¼, S†, S⁻¹)
         const start = this.pos;
         let idStr = '';
         while (this.pos < this.input.length) {
@@ -106,8 +125,7 @@ export class QuantumDslLexer {
         }
         tokens.push({ type: 'IDENTIFIER', value: idStr, pos: start });
       } else {
-        // Unrecognized character: skip or record
-        this.pos++;
+        throw new Error(`Unexpected character '${char}' at position ${this.pos}`);
       }
     }
 
@@ -130,86 +148,125 @@ export class QuantumDslParser {
       return { type: 'SEQUENCE', children: [] } as SequenceNode;
     }
 
-    // Check for assignment: id = expr
+    let result: ASTNode;
     if (this.check('IDENTIFIER') && this.checkNext('EQUALS')) {
       const idToken = this.advance();
       this.advance(); // consume '='
       const expr = this.parseSequence();
-      return {
+      result = {
         type: 'ASSIGNMENT',
         identifier: idToken.value,
         expression: expr
       } as AssignmentNode;
+    } else {
+      result = this.parseSequence();
     }
 
-    return this.parseSequence();
+    if (!this.isAtEnd()) {
+      throw new Error(`Unexpected token '${this.peek().value}' at position ${this.peek().pos}`);
+    }
+
+    return result;
   }
 
   private parseSequence(): ASTNode {
     const children: ASTNode[] = [];
-    const first = this.parseRepeatable();
-    children.push(first);
+    children.push(this.parseTensor());
 
     while (this.match('DOT')) {
+      children.push(this.parseTensor());
+    }
+
+    if (children.length === 1) {
+      return children[0];
+    }
+    return { type: 'SEQUENCE', children } as SequenceNode;
+  }
+
+  private parseTensor(): ASTNode {
+    const children: ASTNode[] = [];
+    children.push(this.parseRepeatable());
+
+    while (this.match('TENSOR')) {
       children.push(this.parseRepeatable());
     }
 
     if (children.length === 1) {
       return children[0];
     }
-    return {
-      type: 'SEQUENCE',
-      children
-    } as SequenceNode;
+    return { type: 'TENSOR', children } as TensorNode;
   }
 
   private parseRepeatable(): ASTNode {
-
     let base = this.parsePrimary();
 
-    // Check if followed by repetition `{count}`
-    if (this.match('LBRACE')) {
-      let count: number | IdentNode = 1;
-      if (this.check('NUMBER')) {
-        const countToken = this.advance();
-        count = parseInt(countToken.value, 10);
-        if (isNaN(count)) count = 1;
-      } else if (this.check('IDENTIFIER')) {
-        const countToken = this.advance();
-        count = {
-          type: 'IDENT',
-          name: countToken.value
-        } as IdentNode;
-      } else {
-        throw new Error(`Expected repetition count or variable (e.g. {2} or {k}) inside { } at pos ${this.peek().pos}`);
+    while (this.check('AT') || this.check('LBRACE')) {
+      if (this.match('AT')) {
+        const qubits = this.parseTargetSpec();
+        base = { type: 'TARGET', body: base, qubits } as TargetNode;
+      } else if (this.match('LBRACE')) {
+        let count: number | IdentNode;
+        if (this.check('NUMBER')) {
+          const countToken = this.advance();
+          const parsed = parseInt(countToken.value, 10);
+          if (isNaN(parsed)) {
+            throw new Error(`Invalid repetition count '${countToken.value}' at position ${countToken.pos}`);
+          }
+          count = parsed;
+        } else if (this.check('IDENTIFIER')) {
+          const countToken = this.advance();
+          count = { type: 'IDENT', name: countToken.value } as IdentNode;
+        } else {
+          throw new Error(`Expected repetition count or variable (e.g. {2} or {k}) inside { } at position ${this.peek().pos}`);
+        }
+        this.consume('RBRACE', "Expected '}' after repetition count");
+        base = { type: 'REPEAT', body: base, count } as RepeatNode;
       }
-      this.consume('RBRACE', "Expected '}' after repetition count");
-      base = {
-        type: 'REPEAT',
-        body: base,
-        count
-      } as RepeatNode;
     }
 
     return base;
   }
 
+  private parseTargetSpec(): any {
+    if (this.match('LBRACKET')) {
+      if (this.check('RBRACKET')) {
+        throw new Error(`Target qubit list '@ []' cannot be empty at position ${this.peek().pos}`);
+      }
+      const first = this.parseArgument();
+      if (this.match('DOTDOT')) {
+        const end = this.parseArgument();
+        this.consume('RBRACKET', "Expected ']' after target qubit range");
+        return { type: 'RANGE', start: first, end } as RangeArg;
+      }
+      const items: any[] = [first];
+      while (this.match('COMMA')) {
+        items.push(this.parseArgument());
+      }
+      this.consume('RBRACKET', "Expected ']' at end of target qubit list");
+      return items;
+    }
+
+    const single = this.parseArgument();
+    if (this.match('DOTDOT')) {
+      const end = this.parseArgument();
+      return { type: 'RANGE', start: single, end } as RangeArg;
+    }
+    return single;
+  }
+
   private parsePrimary(): ASTNode {
-    // 1. Bracketed block [ expr ]
     if (this.match('LBRACKET')) {
       const expr = this.parseSequence();
       this.consume('RBRACKET', "Expected ']' at end of block");
       return expr;
     }
 
-    // 2. Parenthesized block ( expr )
     if (this.match('LPAREN')) {
       const expr = this.parseSequence();
       this.consume('RPAREN', "Expected ')' at end of expression");
       return expr;
     }
 
-    // 3. Function call or Gate: Name(arg1, arg2, ...) or Name() or bare Name
     if (this.match('IDENTIFIER')) {
       const name = this.previous().value;
       const args: any[] = [];
@@ -223,11 +280,7 @@ export class QuantumDslParser {
         this.consume('RPAREN', "Expected ')' after function arguments");
       }
 
-      return {
-        type: 'CALL',
-        name,
-        args
-      } as CallNode;
+      return { type: 'CALL', name, args } as CallNode;
     }
 
     throw new Error(`Unexpected token at position ${this.peek().pos}: '${this.peek().value}'`);
@@ -244,7 +297,6 @@ export class QuantumDslParser {
     }
 
     let left: any;
-
     if (this.match('NUMBER')) {
       left = parseFloat(this.previous().value);
     } else if (this.match('STRING')) {
@@ -254,14 +306,8 @@ export class QuantumDslParser {
       if (val.toLowerCase() === 'pi') left = Math.PI;
       else if (val.toLowerCase() === 'true') left = true;
       else if (val.toLowerCase() === 'false') left = false;
-      else {
-        left = {
-          type: 'IDENT',
-          name: val
-        } as IdentNode;
-      }
+      else left = { type: 'IDENT', name: val } as IdentNode;
     } else if (this.match('LBRACKET')) {
-      // Array argument: [1, 2, 3]
       const items: any[] = [];
       if (!this.check('RBRACKET')) {
         do {
@@ -271,30 +317,37 @@ export class QuantumDslParser {
       this.consume('RBRACKET', "Expected ']' at end of array argument");
       return items;
     } else {
-      throw new Error(`Invalid argument syntax near '${this.peek().value}'`);
+      throw new Error(`Invalid argument syntax near '${this.peek().value}' at position ${this.peek().pos}`);
     }
 
-    // Expresiones aritméticas simples en argumentos (ej: n - 1, pi / 2)
     if (this.match('MINUS')) {
       const right = this.parseArgument();
-      const lStr = left && typeof left === 'object' && left.type === 'IDENT' ? left.name : left;
-      const rStr = right && typeof right === 'object' && right.type === 'IDENT' ? right.name : right;
-      if (typeof left === 'number' && typeof right === 'number') return left - right;
+      const lStr = isIdentNode(left) ? left.name : (left === Math.PI ? 'math.pi' : left);
+      const rStr = isIdentNode(right) ? right.name : (right === Math.PI ? 'math.pi' : right);
+      if (typeof left === 'number' && typeof right === 'number' && left !== Math.PI && right !== Math.PI) return left - right;
       return `${lStr} - ${rStr}`;
     }
     if (this.match('PLUS')) {
       const right = this.parseArgument();
-      const lStr = left && typeof left === 'object' && left.type === 'IDENT' ? left.name : left;
-      const rStr = right && typeof right === 'object' && right.type === 'IDENT' ? right.name : right;
-      if (typeof left === 'number' && typeof right === 'number') return left + right;
+      const lStr = isIdentNode(left) ? left.name : (left === Math.PI ? 'math.pi' : left);
+      const rStr = isIdentNode(right) ? right.name : (right === Math.PI ? 'math.pi' : right);
+      if (typeof left === 'number' && typeof right === 'number' && left !== Math.PI && right !== Math.PI) return left + right;
       return `${lStr} + ${rStr}`;
     }
     if (this.match('SLASH')) {
       const right = this.parseArgument();
-      const lStr = left && typeof left === 'object' && left.type === 'IDENT' ? left.name : (left === Math.PI ? 'pi' : left);
-      const rStr = right && typeof right === 'object' && right.type === 'IDENT' ? right.name : (right === Math.PI ? 'pi' : right);
-      if (typeof left === 'number' && typeof right === 'number' && right !== 0 && left !== Math.PI) return left / right;
+      const lStr = isIdentNode(left) ? left.name : (left === Math.PI ? 'math.pi' : left);
+      const rStr = isIdentNode(right) ? right.name : (right === Math.PI ? 'math.pi' : right);
+      if (typeof left === 'number' && typeof right === 'number' && right !== 0 && left !== Math.PI && right !== Math.PI) return left / right;
       return `${lStr} / ${rStr}`;
+    }
+    if (this.check('DOT') && this.peek().value === '*') {
+      this.advance();
+      const right = this.parseArgument();
+      const lStr = isIdentNode(left) ? left.name : (left === Math.PI ? 'math.pi' : left);
+      const rStr = isIdentNode(right) ? right.name : (right === Math.PI ? 'math.pi' : right);
+      if (typeof left === 'number' && typeof right === 'number' && left !== Math.PI && right !== Math.PI) return left * right;
+      return `${lStr} * ${rStr}`;
     }
 
     return left;

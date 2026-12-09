@@ -2960,78 +2960,6 @@ table {
    QUANTUM DSL (TFM) COMPONENT STYLES (ESTILO NATIVO QUCO)
    ========================================================================== */
 
-.dsl-tab-row {
-  display: flex;
-  gap: 8px;
-  border-bottom: 1px solid #ccc;
-  padding-bottom: 6px;
-  margin-bottom: 6px;
-}
-
-.dsl-tab {
-  background: none;
-  border: none;
-  padding: 6px 14px;
-  font-size: 13px;
-  color: #555;
-  cursor: pointer;
-  border-radius: 4px;
-  transition: background-color 0.2s, color 0.2s;
-}
-
-.dsl-tab.active {
-  background-color: #008b95;
-  color: #ffffff;
-  font-weight: bold;
-}
-
-.dsl-tab:hover:not(.active) {
-  background-color: #e0f2f1;
-  color: #008b95;
-}
-
-.dsl-summary-box {
-  padding: 10px 14px;
-  background-color: #f8f9fa;
-  border: 1px solid #ccc;
-  border-radius: 5px;
-  font-size: 14px;
-}
-
-.dsl-code-block {
-  max-height: 200px;
-  overflow-y: auto;
-  background-color: #f8f9fa;
-  border: 1px solid #ccc;
-  border-radius: 5px;
-}
-
-/* Modo oscuro nativo de QuCo */
-:host-context(body.dark-mode) .dsl-tab-row {
-  border-bottom-color: #386161;
-}
-
-:host-context(body.dark-mode) .dsl-tab {
-  color: #b0bec5;
-}
-
-:host-context(body.dark-mode) .dsl-tab.active {
-  background-color: #008b95;
-  color: #ffffff;
-}
-
-:host-context(body.dark-mode) .dsl-tab:hover:not(.active) {
-  background-color: #1a2f2f;
-  color: #ffffff;
-}
-
-:host-context(body.dark-mode) .dsl-summary-box,
-:host-context(body.dark-mode) .dsl-code-block {
-  background-color: #1a2525 !important;
-  color: #e4eced !important;
-  border-color: #386161 !important;
-}
-
 /* --- Generic Gate Creation Modal (Quantum DSL) Helper Styles --- */
 .dsl-token-btn {
   background-color: #e0f2f1;
@@ -3065,6 +2993,7 @@ table {
 }
 
 .dsl-link-btn:hover {
+  background-color: transparent !important;
   color: #00565b;
   text-decoration: underline;
 }
@@ -3103,6 +3032,7 @@ table {
 }
 
 :host-context(body.dark-mode) .dsl-link-btn:hover {
+  background-color: transparent !important;
   color: #80deea !important;
 }
 
@@ -3110,133 +3040,6 @@ table {
   background: #193333;
   color: #80cbc4;
   border-color: #00695c;
-}
-
-/* --- DSL Help Buttons & Info Boxes --- */
-/* --- DSL Help Buttons (Pretty, Simple & Minimalist) --- */
-.dsl-section-help-btn {
-  background: transparent !important;
-  color: #008b95 !important;
-  border: none !important;
-  border-radius: 50% !important;
-  width: 24px !important;
-  height: 24px !important;
-  min-width: 24px !important;
-  min-height: 24px !important;
-  padding: 0 !important;
-  font-size: 15px !important;
-  cursor: pointer !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
-  box-shadow: none !important;
-  flex-shrink: 0 !important;
-  outline: none !important;
-}
-
-.dsl-section-help-btn:hover {
-  background: rgba(0, 139, 149, 0.12) !important;
-  color: #005f66 !important;
-  transform: scale(1.18) !important;
-  box-shadow: none !important;
-}
-
-.dsl-section-help-btn.active {
-  background: rgba(0, 139, 149, 0.2) !important;
-  color: #004d40 !important;
-  transform: scale(1.1) !important;
-}
-
-/* Versión integrada para la cabecera del modal */
-.modal-header .dsl-section-help-btn {
-  color: rgba(255, 255, 255, 0.85) !important;
-  background: transparent !important;
-}
-
-.modal-header .dsl-section-help-btn:hover {
-  color: #ffffff !important;
-  background: rgba(255, 255, 255, 0.18) !important;
-  transform: scale(1.18) !important;
-}
-
-.modal-header .dsl-section-help-btn.active {
-  color: #ffffff !important;
-  background: rgba(255, 255, 255, 0.28) !important;
-}
-
-.dsl-help-box {
-  background: #f2f9f9;
-  border: 1px solid #b2dfdb;
-  border-left: 4px solid #008b95;
-  border-radius: 6px;
-  padding: 10px 14px;
-  margin: 6px 0 12px 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: #244345;
-  box-shadow: 0 2px 6px rgba(0, 139, 149, 0.08);
-  position: relative;
-  animation: dslFadeIn 0.2s ease-out;
-}
-
-@keyframes dslFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.dsl-help-box-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid #d4ebea;
-}
-
-.dsl-help-box-title {
-  font-weight: 700;
-  font-size: 13px;
-  color: #00695c;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.dsl-help-box-close {
-  background: transparent;
-  border: none;
-  font-size: 16px;
-  font-weight: bold;
-  color: #00796b;
-  cursor: pointer;
-  padding: 0 4px;
-  line-height: 1;
-  transition: color 0.15s ease;
-}
-
-.dsl-help-box-close:hover {
-  color: #c92e2e;
-}
-
-.dsl-help-content p {
-  margin: 0 0 6px 0;
-}
-
-.dsl-help-content ul {
-  margin: 4px 0 6px 0;
-  padding-left: 18px;
-}
-
-.dsl-help-content li {
-  margin-bottom: 4px;
 }
 
 .dsl-help-code {
@@ -3267,42 +3070,6 @@ table {
   background: #e0f2f1;
   color: #00695c;
   font-weight: 600;
-}
-
-/* Dark mode for DSL help buttons */
-:host-context(body.dark-mode) .dsl-section-help-btn {
-  background: transparent !important;
-  color: #4dd0e1 !important;
-}
-
-:host-context(body.dark-mode) .dsl-section-help-btn:hover {
-  background: rgba(77, 208, 225, 0.15) !important;
-  color: #ffffff !important;
-}
-
-:host-context(body.dark-mode) .dsl-section-help-btn.active {
-  background: rgba(77, 208, 225, 0.25) !important;
-  color: #80deea !important;
-}
-
-:host-context(body.dark-mode) .dsl-help-box {
-  background: #142a2d;
-  border-color: #00695c;
-  border-left-color: #4dd0e1;
-  color: #d1ecee;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-}
-
-:host-context(body.dark-mode) .dsl-help-box-header {
-  border-bottom-color: #244b4e;
-}
-
-:host-context(body.dark-mode) .dsl-help-box-title {
-  color: #4dd0e1;
-}
-
-:host-context(body.dark-mode) .dsl-help-box-close {
-  color: #80cbc4;
 }
 
 :host-context(body.dark-mode) .dsl-help-code {
@@ -3408,47 +3175,6 @@ table {
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
 }
 
-/* --- Sleek, Minimal Field Help Buttons (circular '?') --- */
-.dsl-field-help-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1px solid #b2dfdb;
-  background: linear-gradient(135deg, #f7fdfd 0%, #e6f6f7 100%);
-  color: #008b95;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  cursor: pointer;
-  padding: 0;
-  margin-left: 6px;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  flex-shrink: 0;
-  line-height: 1;
-  box-shadow: 0 1px 3px rgba(0, 139, 149, 0.1);
-}
-
-.dsl-field-help-btn:hover {
-  background: linear-gradient(135deg, #008b95 0%, #00a8b5 100%);
-  color: #ffffff;
-  border-color: #008b95;
-  transform: scale(1.15) translateY(-1px);
-  box-shadow: 0 3px 8px rgba(0, 139, 149, 0.35);
-}
-
-.dsl-field-help-btn:active {
-  transform: scale(1.02);
-}
-
-.dsl-field-help-btn.active {
-  background: linear-gradient(135deg, #008b95 0%, #00737b 100%);
-  color: #ffffff;
-  border-color: #00565b;
-  box-shadow: 0 0 0 3px rgba(0, 139, 149, 0.28), 0 2px 6px rgba(0, 0, 0, 0.12);
-  transform: scale(1.08);
-}
-
 .dsl-modal-main-layout {
   display: flex;
   flex-direction: row;
@@ -3473,51 +3199,6 @@ table {
   min-width: 0 !important;
   width: 100%;
   box-sizing: border-box;
-}
-
-.dsl-name-template-row {
-  display: flex;
-  gap: 16px;
-  width: 100%;
-  margin: 0 0 12px 0;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.dsl-input-group {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.dsl-desc-row {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  margin-bottom: 12px;
-  gap: 6px;
-  box-sizing: border-box;
-}
-
-.dsl-desc-row input {
-  flex: 1;
-  min-width: 0 !important;
-}
-
-.dsl-label-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-  margin-bottom: 6px;
-}
-
-.dsl-label-with-help {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .dsl-code-area {
@@ -3768,35 +3449,76 @@ table {
   justify-content: center;
 }
 
-.dsl-palette-row {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-
-.dsl-mini-label {
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: #00695c;
-  letter-spacing: 0.3px;
-  margin-right: 2px;
-}
-
-.dsl-mini-divider {
-  display: inline-block;
-  width: 1px;
-  height: 16px;
-  background-color: #b2dfdb;
-  margin: 0 4px;
-}
-
 .dsl-category-hint {
   font-size: 11px;
   color: #607d8b;
   margin-left: 8px;
   font-style: italic;
+}
+
+.dsl-control-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dsl-control-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid #d1c4e9;
+  background-color: #f8f5ff;
+  color: #311b92;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.dsl-control-card:hover {
+  background-color: #ede7f6 !important;
+  border-color: #7e57c2 !important;
+  color: #311b92 !important;
+  transform: translateY(-1px);
+}
+
+.dsl-control-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsl-control-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: #5e35b1;
+  color: #ffffff;
+  font-family: monospace;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dsl-control-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #311b92;
+}
+
+.dsl-control-desc {
+  font-size: 11px;
+  color: #546e7a;
+}
+
+.dsl-control-ex {
+  font-size: 10.5px;
+  color: #4527a0;
+  background-color: rgba(94, 53, 177, 0.08);
+  padding: 1px 5px;
+  border-radius: 3px;
+  margin-top: 1px;
 }
 
 /* --- Common View (Most Used / Recent) --- */
@@ -3958,8 +3680,9 @@ table {
 }
 
 .dsl-preview-toggle-btn {
-  background: none;
+  background: transparent;
   border: none;
+  border-radius: 4px;
   color: #00695c;
   font-size: 11.5px;
   font-weight: 600;
@@ -3967,10 +3690,12 @@ table {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 4px;
+  padding: 3px 6px;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .dsl-preview-toggle-btn:hover {
+  background-color: #e6f4f5 !important;
   color: #004d40;
 }
 
@@ -4137,14 +3862,6 @@ table {
   color: #e0f2f1 !important;
 }
 
-:host-context(body.dark-mode) .dsl-mini-label {
-  color: #4dd0e1 !important;
-}
-
-:host-context(body.dark-mode) .dsl-mini-divider {
-  background-color: #244b4e !important;
-}
-
 :host-context(body.dark-mode) .dsl-subfilter-bar {
   border-color: #244b4e !important;
 }
@@ -4198,6 +3915,31 @@ table {
   color: #ffffff !important;
 }
 
+:host-context(body.dark-mode) .dsl-control-card {
+  background-color: #211834 !important;
+  border-color: #4527a0 !important;
+  color: #e1d5f8 !important;
+}
+
+:host-context(body.dark-mode) .dsl-control-card:hover {
+  background-color: #312152 !important;
+  border-color: #7e57c2 !important;
+  color: #ffffff !important;
+}
+
+:host-context(body.dark-mode) .dsl-control-name {
+  color: #d1c4e9 !important;
+}
+
+:host-context(body.dark-mode) .dsl-control-desc {
+  color: #b0bec5 !important;
+}
+
+:host-context(body.dark-mode) .dsl-control-ex {
+  color: #ce93d8 !important;
+  background-color: rgba(179, 157, 219, 0.14) !important;
+}
+
 :host-context(body.dark-mode) .dsl-token-basic {
   background-color: #1a3c3c !important;
   color: #80cbc4 !important;
@@ -4226,7 +3968,13 @@ table {
 }
 
 :host-context(body.dark-mode) .dsl-preview-toggle-btn {
+  background: transparent !important;
   color: #80cbc4 !important;
+}
+
+:host-context(body.dark-mode) .dsl-preview-toggle-btn:hover {
+  background-color: rgba(128, 203, 196, 0.14) !important;
+  color: #b2dfdb !important;
 }
 
 :host-context(body.dark-mode) .dsl-preview-badge {
@@ -4449,11 +4197,6 @@ table {
   .dsl-modal-help-col.open .dsl-help-panel-inner {
     transform: translateY(0);
   }
-
-  .dsl-name-template-row {
-    flex-direction: column;
-    gap: 8px;
-  }
 }
 
 /* Dark mode for DSL Modal & Inline Help */
@@ -4484,27 +4227,6 @@ table {
 :host-context(body.dark-mode) .dsl-header-help-btn.active:hover {
   background: #80deea;
   color: #082225;
-}
-
-:host-context(body.dark-mode) .dsl-field-help-btn {
-  background: linear-gradient(135deg, #162f33 0%, #112528 100%);
-  color: #4dd0e1;
-  border-color: #00695c;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-}
-
-:host-context(body.dark-mode) .dsl-field-help-btn:hover {
-  background: linear-gradient(135deg, #008b95 0%, #00b4c2 100%);
-  color: #ffffff;
-  border-color: #4dd0e1;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
-}
-
-:host-context(body.dark-mode) .dsl-field-help-btn.active {
-  background: linear-gradient(135deg, #4dd0e1 0%, #008b95 100%);
-  color: #082225;
-  border-color: #4dd0e1;
-  box-shadow: 0 0 0 3px rgba(77, 208, 225, 0.3), 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
 :host-context(body.dark-mode) .dsl-modal-help-col {

@@ -24,6 +24,7 @@ import { MinimizeDirective } from './common/minimize.directive';
 import { AboutUsComponent } from './about-us/about-us.component';
 import { DownloadCodeModalComponent } from './download-code-modal/download-code-modal.component';
 import { AnnealingComponent } from './annealing/annealing.component';
+import { DslCircuitPreviewComponent } from './circuit-editor/dsl/dsl-circuit-preview.component';
 
 const appRoutes: Routes = [
   { path: 'matrixes', component: MatrixesComponent },
@@ -64,7 +65,8 @@ import { authInterceptor } from './interceptors/auth.interceptor';
     NotesModalComponent,
     MinimizeDirective,
     AboutUsComponent,
-    DownloadCodeModalComponent
+    DownloadCodeModalComponent,
+    DslCircuitPreviewComponent
   ],
   providers: [
     provideHttpClient(withInterceptors([authInterceptor]))

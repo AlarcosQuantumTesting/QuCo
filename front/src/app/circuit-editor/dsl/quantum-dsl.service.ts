@@ -1,282 +1,212 @@
 import { Injectable } from '@angular/core';
-import { EdCircuit, EdGate, EdQubit } from '../EdCircuit';
+import { EdGate } from '../EdCircuit';
 import { QuantumDslEngine } from './quantum-dsl.engine';
-import { InstantiatedCircuit } from './quantum-dsl.model';
+import { GateParamSpec } from './quantum-dsl.model';
 import { QuantumDslParser } from './quantum-dsl.parser';
-
-export interface DslPreset {
-  id: string;
-  name: string;
-  description: string;
-  expression: string;
-  defaultMode: 'EXPANDED' | 'MODULAR_BLOCKS';
-  qubits: number;
-}
 
 export interface DslGateTemplate {
   id: string;
+  group: 'empty' | 'user' | 'starter';
   name: string;
   gateName: string;
   description: string;
   expression: string;
 }
 
+/**
+ * Frontend Quantum DSL service for real-time DSL <-> Python compilation/decompilation
+ * and dynamic template/token generation driven exclusively by database gates.
+ * Final circuit Qiskit code generation is handled exclusively by the tp3 backend.
+ */
 @Injectable({
   providedIn: 'root'
 })
 export class QuantumDslService {
-  private engine = new QuantumDslEngine();
-
-  public readonly gateTemplates: DslGateTemplate[] = [
-    {
-      id: 'diffuser',
-      name: 'Diffuser (Grover D(n))',
-      gateName: 'Diffuser',
-      description: 'Diffuser inversion about mean: D(n) = h(n) · x(n) · mcp(n, pi, n-1) · x(n) · h(n)',
-      expression: 'Diffuser = h(n) · x(n) · mcp(n, pi, n-1) · x(n) · h(n)'
-    },
-    {
-      id: 'oracle',
-      name: 'Oracle (Grover O(n, [a]))',
-      gateName: 'Oracle',
-      description: 'Phase Oracle to mark target states: O(n, [a]) with target list [a]',
-      expression: 'Oracle = O(n, [a])'
-    },
-    {
-      id: 'initial_h',
-      name: 'Initial Superposition (Hadamard Layer h(n))',
-      gateName: 'InitialH',
-      description: 'Initial equal superposition layer h(n) across all qubits',
-      expression: 'InitialH = h(n)'
-    },
-    {
-      id: 'mcp',
-      name: 'Multi-controlled Phase (MCP)',
-      gateName: 'MCP',
-      description: 'Multi-controlled phase gate mcp(n, pi, n-1)',
-      expression: 'MCP = mcp(n, pi, n-1)'
-    },
-    {
-      id: 'measure',
-      name: 'Measurement Layer (M(n, order))',
-      gateName: 'Measure',
-      description: 'Measurement layer in natural order: M(n, \'+\')',
-      expression: 'Measure = M(n, \'+\')'
-    },
-    {
-      id: 'grover_algorithm',
-      name: 'Grover Algorithm (Full circuit h(n) · [O(n, [a]) · D(n)]{k})',
-      gateName: 'Grover',
-      description: 'Complete Grover search algorithm: Grover = h(n) · [O(n, [a]) · D(n)]{k}',
-      expression: 'Grover = h(n) · [O(n, [a]) · D(n)]{k}'
-    },
-    {
-      id: 'grover_block',
-      name: 'Grover Block Iteration (Subcircuit)',
-      gateName: 'GroverIteration',
-      description: 'Grover iterative composite block with repetition: [Binary(n, m) · mcp(n, pi, n-1) · Binary(n, m) · h(n) · x(n) · mcp(n, pi, n-1) · x(n) · h(n)]{1}',
-      expression: 'GroverIteration = [Binary(n, m) · mcp(n, pi, n-1) · Binary(n, m) · h(n) · x(n) · mcp(n, pi, n-1) · x(n) · h(n)]{1}'
-    },
-    {
-      id: 'custom',
-      name: 'Custom Gate (Free Definition)',
-      gateName: 'MyGate',
-      description: 'Custom user-defined generic quantum gate',
-      expression: 'MyGate = h(n) · x(n) · h(n)'
-    }
-  ];
-
-  public readonly presets: DslPreset[] = [
-    {
-      id: 'g_4_2_7_expanded',
-      name: 'Grover g_4_2_7 (Expanded)',
-      description: '4-qubit Grover circuit searching for 2 and 7, with oracles and diffuser fully expanded into elementary gates.',
-      expression: "g_4_2_7 = h(4) · [O(4, 2) · O(4, 7) · D(4)]{3} · M(4, '+')",
-      defaultMode: 'EXPANDED',
-      qubits: 4
-    },
-    {
-      id: 'g_4_2_7_modular',
-      name: 'Grover g_4_2_7 (Modular Subcircuits)',
-      description: 'Grover circuit using compact modular blocks (Oracle_2, Oracle_7, Diffuser_4).',
-      expression: "g_4_2_7 = h(4) · [O(4, 2) · O(4, 7) · D(4)]{2} · M(4, '+')",
-      defaultMode: 'MODULAR_BLOCKS',
-      qubits: 4
-    },
-    {
-      id: 'diffuser_4',
-      name: 'Grover Diffuser D(4)',
-      description: 'Diffuser component for 4 qubits: D(4) = h(4)·x(4)·mcp(4, pi, 3)·x(4)·h(4)',
-      expression: 'D_4 = h(4) · x(4) · mcp(4, pi, 3) · x(4) · h(4)',
-      defaultMode: 'EXPANDED',
-      qubits: 4
-    },
-    {
-      id: 'oracle_4_2',
-      name: 'Oracle O(4, 2)',
-      description: 'Grover oracle marking value 2 on 4 qubits via Binary and MCP.',
-      expression: 'O_4_2 = Binary(4, 2) · MCP(4, pi, 3) · Binary(4, 2)',
-      defaultMode: 'EXPANDED',
-      qubits: 4
-    },
-    {
-      id: 'oracle_4_7',
-      name: 'Oracle O(4, 7)',
-      description: 'Grover oracle marking value 7 on 4 qubits via Binary and MCP.',
-      expression: 'O_4_7 = Binary(4, 7) · MCP(4, pi, 3) · Binary(4, 7)',
-      defaultMode: 'EXPANDED',
-      qubits: 4
-    },
-    {
-      id: 'grover_generic',
-      name: 'Generic Grover g(4, [2, 7])',
-      description: 'Algorithmic Grover generation calculating optimal iterations for target values.',
-      expression: 'g(4, [2, 7])',
-      defaultMode: 'EXPANDED',
-      qubits: 4
-    }
-  ];
-
-  constructor() {}
+  private readonly engine = new QuantumDslEngine();
 
   /**
-   * Procesa la expresión y devuelve el circuito instanciado
+   * Compiles a DSL expression into a parameterized Qiskit Python function,
+   * resolving gate function names dynamically from the gates loaded from DB.
    */
-  public compile(expression: string, mode: 'EXPANDED' | 'MODULAR_BLOCKS' = 'EXPANDED', defaultQubits: number = 4): InstantiatedCircuit {
-    return this.engine.evaluate(expression, {
-      expansionMode: mode,
-      defaultQubits
-    });
-  }
-
-  /**
-   * Genera código Python/Qiskit para una puerta genérica a partir de su expresión DSL
-   */
-  public generateGenericGateCode(expression: string, gateName: string): string {
+  public generateGenericGateCode(expression: string, gateName: string, dbGates: EdGate[] = []): string {
     const trimmed = (expression || '').trim();
     if (!trimmed) return '';
     const parser = new QuantumDslParser(trimmed);
     const ast = parser.parse();
-    return this.engine.generateGenericGatePythonCode(ast, gateName);
+    return this.engine.generateGenericGatePythonCode(ast, gateName, dbGates);
   }
 
   /**
-   * Extrae las variables (IdentNode) presentes en una expresión DSL
+   * Decompiles Python/Qiskit generic gate code into its equivalent DSL expression,
+   * using the DB gates to map Python function names back to canonical gate names.
    */
-  public extractVariables(expression: string): string[] {
-    const trimmed = (expression || '').trim();
-    if (!trimmed) return [];
-    const parser = new QuantumDslParser(trimmed);
-    const ast = parser.parse();
-    return this.engine.extractVariables(ast);
+  public decompilePythonToDsl(pythonCode: string, dbGates: EdGate[] = []): { expression: string; gateName: string } {
+    return this.engine.decompileGenericGatePythonCode(pythonCode, dbGates);
   }
 
   /**
-   * Extrae los nombres de las puertas/métodos (CallNode) invocados en una expresión DSL
+   * Adapts a database (or temporal) gate's code to specific placement parameters.
    */
-  public extractCalledGates(expression: string): string[] {
-    const trimmed = (expression || '').trim();
-    if (!trimmed) return [];
-    const parser = new QuantumDslParser(trimmed);
-    const ast = parser.parse();
-    return this.engine.extractCalledGates(ast);
+  public adaptGateCode(
+    gateType: string,
+    n: number,
+    gateName: string,
+    params: any,
+    dbGates: EdGate[] = [],
+    overrideCode?: string
+  ): string {
+    return this.engine.adaptGateCode(gateType, n, gateName, params, dbGates, overrideCode);
   }
 
   /**
-   * Mapea el nombre de una puerta (CallNode.name) al nombre de su función Python (ej: Hp -> getHp)
+   * Builds grouped template presets for the Create Generic Gate modal:
+   * 1. "Start from scratch (Empty)" (default)
+   * 2. User / DB generic gates that have a valid, non-self-recursive DSL expression
+   *    (preferring the exact `dslExpression` authored by the user, with Python decompilation fallback)
+   * 3. Relevant quantum starter patterns — only included when every referenced Basic Gate exists in DB.
    */
-  public getSafeFunctionName(name: string): string {
-    return this.engine.getSafeFunctionName(name);
-  }
-
-  /**
-   * Decompila código Python/Qiskit de una compuerta genérica a su expresión DSL equivalente
-   */
-  public decompilePythonToDsl(pythonCode: string): { expression: string; gateName: string } {
-    return this.engine.decompileGenericGatePythonCode(pythonCode);
-  }
-
-  /**
-   * Inyecta el circuito generado directamente en el EdCircuit de QuCo
-   */
-  public populateEdCircuit(
-    instantiated: InstantiatedCircuit,
-    circuit: EdCircuit,
-    gateRegistry: any[] = []
-  ): void {
-    const requiredQubits = instantiated.qubits;
-    const requiredCols = Math.max(instantiated.columns + 2, 8);
-
-    circuit.name = instantiated.name;
-    circuit.columns = requiredCols;
-    circuit.qubits = [];
-
-    // Inicializar matriz de cúbits con identidades
-    for (let q = 0; q < requiredQubits; q++) {
-      const edQubit = new EdQubit();
-      for (let c = 0; c < requiredCols; c++) {
-        const idGate = new EdGate('I', 1);
-        idGate.columnIndex = c;
-        edQubit.gates.push(idGate);
+  public buildTemplatesFromGates(genericGates: EdGate[] = [], allDbGates: EdGate[] = []): DslGateTemplate[] {
+    const templates: DslGateTemplate[] = [
+      {
+        id: 'custom',
+        group: 'empty',
+        name: 'Start from scratch (Empty)',
+        gateName: '',
+        description: '',
+        expression: ''
       }
-      circuit.qubits.push(edQubit);
+    ];
+
+    const availableNames = new Set(
+      (allDbGates || [])
+        .map(g => (g?.name || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const hasAllGates = (required: string[]): boolean =>
+      required.every(req => availableNames.has(req.toLowerCase()));
+
+    // 1. User / DB generic gates with reusable DSL expressions
+    for (const gate of genericGates) {
+      const name = (gate?.name || '').trim();
+      if (!name || name === '0') continue;
+
+      const authored = (gate.dslExpression || '').trim();
+      const rawExpr = authored || (this.decompilePythonToDsl(gate.code || '', allDbGates).expression || '').trim();
+      if (!rawExpr) continue;
+
+      const eqIdx = rawExpr.indexOf('=');
+      const rhs = (eqIdx >= 0 ? rawExpr.slice(eqIdx + 1) : rawExpr).trim();
+      if (!rhs) continue;
+
+      // Never offer a broken self-recursive template like `Oracle = Oracle(n, [a])`
+      const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const selfCallRegex = new RegExp(`(^|[^A-Za-z0-9_])${escapedName}\\s*\\(`, 'i');
+      if (selfCallRegex.test(rhs)) continue;
+
+      const suggestedName = `${name}_Copy`;
+      const cloneExpr = `${suggestedName} = ${rhs}`;
+
+      try {
+        new QuantumDslParser(cloneExpr).parse();
+      } catch {
+        continue;
+      }
+
+      const shortRhs = rhs.length > 48 ? `${rhs.slice(0, 45)}…` : rhs;
+      templates.push({
+        id: `user_${name.toLowerCase()}`,
+        group: 'user',
+        name: `${name}  (${shortRhs})`,
+        gateName: suggestedName,
+        description: gate.description || `Based on ${name}`,
+        expression: cloneExpr
+      });
     }
 
-    gateRegistry.length = 0; // Limpiar registro anterior
-
-    // Colocar cada puerta calculada por el motor DSL
-    for (const gate of instantiated.gates) {
-      const col = gate.columnIndex;
-      const q = gate.qubit;
-
-      if (q >= requiredQubits || col >= requiredCols) continue;
-
-      if (gate.qubitsCount && gate.qubitsCount > 1 && gate.targetQubits && gate.targetQubits.length > 0) {
-        // Compuerta multicúbit / bloque
-        const allQubits = [q, ...gate.targetQubits].sort((a, b) => a - b);
-        const mainQubit = allQubits[0];
-
-        const edGate = new EdGate(gate.name, allQubits.length);
-        edGate.columnIndex = col;
-        edGate.description = gate.description || '';
-        edGate.code = gate.pythonCode || '';
-        edGate.targetQubits = allQubits.slice(1);
-        edGate.parentQubit = undefined;
-
-        const gateId = `DSL-${Date.now()}-${col}-${mainQubit}`;
-        (edGate as any).gateId = gateId;
-
-        circuit.qubits[mainQubit].gates[col] = edGate;
-
-        // Rellenar cúbits secundarios con '0' y parentQubit
-        for (let i = 1; i < allQubits.length; i++) {
-          const subQ = allQubits[i];
-          const filler = new EdGate('0', 1);
-          filler.columnIndex = col;
-          filler.parentQubit = mainQubit;
-          (filler as any).gateId = gateId;
-          circuit.qubits[subQ].gates[col] = filler;
-        }
-
-        gateRegistry.push({
-          id: gateId,
-          name: gate.name,
-          column: col,
-          qubits: allQubits,
-          parentQubit: mainQubit,
-          transactionId: gateId
-        });
-      } else {
-        // Compuerta de un solo cúbit (H, X, M, etc.)
-        const edGate = new EdGate(gate.name, 1);
-        edGate.columnIndex = col;
-        edGate.description = gate.description || '';
-        edGate.code = gate.pythonCode || '';
-        edGate.targetQubits = undefined;
-        edGate.parentQubit = undefined;
-
-        circuit.qubits[q].gates[col] = edGate;
+    // 2. Relevant quantum starter patterns (strictly gated on DB basic gate availability)
+    const starterCandidates: Array<{
+      id: string;
+      requiredGates: string[];
+      label: string;
+      gateName: string;
+      description: string;
+      rhs: string;
+    }> = [
+      {
+        id: 'starter_superposition',
+        requiredGates: ['H', 'M'],
+        label: 'Superposition + Measure  (H(n) · M(n))',
+        gateName: 'Superposition',
+        description: 'Prepares uniform superposition across n qubits and measures',
+        rhs: 'H(n) · M(n)'
+      },
+      {
+        id: 'starter_ansatz',
+        requiredGates: ['H', 'Ry', 'CX'],
+        label: 'Variational Layer / Ansatz  ([H(n) · Ry(n, theta) · CX(n)]{k})',
+        gateName: 'Ansatz',
+        description: 'Parameterized variational circuit repeated k times',
+        rhs: '[H(n) · Ry(n, theta) · CX(n)]{k}'
+      },
+      {
+        id: 'starter_split_ancilla',
+        requiredGates: ['H', 'X', 'M'],
+        label: 'Split Register + Ancilla  (H(n - 1) ⊗ X(1) · H(n) · M(n - 1))',
+        gateName: 'AncillaPrep',
+        description: 'Applies H on n-1 qubits and X on the ancilla qubit in parallel',
+        rhs: 'H(n - 1) ⊗ X(1) · H(n) · M(n - 1)'
+      },
+      {
+        id: 'starter_phase_kickback',
+        requiredGates: ['H', 'MCP'],
+        label: 'Multi-Controlled Phase Block  (H(n) · MCP(...) · H(n))',
+        gateName: 'PhaseBlock',
+        description: 'Sandwiches a multi-controlled phase gate between Hadamard layers',
+        rhs: 'H(n) · MCP(n, pi, [controls], controlled) · H(n)'
       }
+    ];
+
+    for (const s of starterCandidates) {
+      if (!hasAllGates(s.requiredGates)) continue;
+      const expr = `${s.gateName} = ${s.rhs}`;
+      try {
+        new QuantumDslParser(expr).parse();
+      } catch {
+        continue;
+      }
+      templates.push({
+        id: s.id,
+        group: 'starter',
+        name: s.label,
+        gateName: s.gateName,
+        description: s.description,
+        expression: expr
+      });
     }
+
+    return templates;
+  }
+
+  /**
+   * Returns the ordered list of configurable parameters declared by the gate's Python definition.
+   */
+  public extractGateParameters(gate: EdGate | undefined | null, dbGates: EdGate[] = []): GateParamSpec[] {
+    return this.engine.extractGateParameters(gate, dbGates);
+  }
+
+  /**
+   * Builds the DSL call token for any gate dynamically from its Python signature
+   * (zero hardcoded gate names).
+   */
+  public getDefaultCallToken(gate: EdGate, dbGates: EdGate[] = []): string {
+    const name = (gate?.name || '').trim();
+    if (!name) return '';
+
+    const params = this.engine
+      .extractGateParameters(gate, dbGates)
+      .filter(p => p.kind !== 'order')
+      .map(p => (p.kind === 'targets' || p.kind === 'controls' || p.kind === 'qubit_list') ? `[${p.name}]` : p.name);
+
+    return `${name}(${params.join(', ')})`;
   }
 }

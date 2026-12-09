@@ -53,6 +53,7 @@ public class CircuitGate {
     }
 
     private java.util.Map<String, Object> dslParams;
+    private Boolean isGeneric;
 
     public String getTransactionId() {
         return transactionId;
@@ -68,5 +69,13 @@ public class CircuitGate {
 
     public void setDslParams(java.util.Map<String, Object> dslParams) {
         this.dslParams = dslParams;
+    }
+
+    public Boolean getIsGeneric() {
+        return isGeneric;
+    }
+
+    public void setIsGeneric(Boolean isGeneric) {
+        this.isGeneric = isGeneric;
     }
 }

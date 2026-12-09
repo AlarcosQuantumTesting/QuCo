@@ -70,7 +70,7 @@
             <i class="fas fa-file-code"></i>
           </button>
           <div>
-            <button class="btn-search" title="See code" (click)="showModalCode(); copiarCodigo()"
+            <button class="btn-search" title="See code" (click)="showModalCode()"
               [disabled]="selectedQubitsConfigurationName==null"><i class="fa fa-code"></i></button>
           </div>
 
@@ -107,11 +107,11 @@
               <div class="gate-category-title">
                 <span>User concrete gates</span>
                 <div class="gate-title-actions">
+                  <button (click)="gatesModal = true" title="Manage user concrete gates" class="btn-toggle-createExp">
+                    <i class="fa fa-edit"></i>
+                  </button>
                   <button (click)="createCustomizedGate()" title="Create gate" class="btn-toggle-createExp">
                     <i class="fa fa-plus"></i>
-                  </button>
-                  <button (click)="gatesModal = true" title="See gates" class="btn-toggle-createExp">
-                    <i class="fa fa-edit"></i>
                   </button>
                 </div>
               </div>
@@ -127,17 +127,6 @@
             </div>
 
             <div class="gates-section">
-              <div class="gate-category-title">Default gates</div>
-              <div class="gate-buttons">
-                <button *ngFor="let dg of defaultGates"
-                  (click)="dg.name === 'M' ? selectMeasurementGate() : selectGate(dg)" class="gate-btn"
-                  [ngClass]="{'selected-gate': selectedGate === dg || (dg.name === 'M' && gateMselected), 'measurement-btn': dg.name === 'M'}">
-                  {{ dg.name }} <i *ngIf="dg.name === 'M'" class="fas fa-ruler"></i>
-                </button>
-              </div>
-            </div>
-
-            <div class="gates-section">
               <div class="gate-category-title">
                 <span>Basic gates</span>
                 <div class="gate-title-actions">
@@ -148,8 +137,9 @@
               </div>
               <div class="gate-buttons">
                 <button *ngFor="let bg of basicGates" (click)="selectBasicGate(bg)" class="gate-btn"
-                  [ngClass]="{'selected-gate': selectedGate === bg}" [title]="bg.description">
-                  {{ bg.name }}
+                  [ngClass]="{'selected-gate': selectedGate === bg, 'measurement-btn': bg.name === 'M'}"
+                  [title]="bg.description || bg.name">
+                  {{ bg.name }} <i *ngIf="bg.name === 'M'" class="fas fa-ruler"></i>
                 </button>
               </div>
             </div>
@@ -158,12 +148,12 @@
               <div class="gate-category-title">
                 <span>Generic gates</span>
                 <div class="gate-title-actions">
-                  <button (click)="openDslModal()" title="Create generic gate" class="btn-toggle-createExp">
-                    <i class="fa fa-plus"></i>
-                  </button>
                   <button (click)="openDslGatesManagerModal()" title="Manage generic gates"
                     class="btn-toggle-createExp">
                     <i class="fa fa-edit"></i>
+                  </button>
+                  <button (click)="openDslModal()" title="Create generic gate" class="btn-toggle-createExp">
+                    <i class="fa fa-plus"></i>
                   </button>
                 </div>
               </div>
@@ -470,30 +460,6 @@
             </tr>
           </tbody>
         </table>
-
-        <!-- <span class="modal-gate-category-title">Default gates</span>
-        <table class="expressions-table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Qubits</th>
-              <th>Description</th>
-              <th style="min-width: 100px;">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let dg of defaultGates">
-              <td>{{ dg.name }}</td>
-              <td>{{ dg.qubits }}</td>
-              <td>{{ dg.description || (dg.name === 'M' ? 'Measure this qubit' : '') }}</td>
-              <td>
-                <button class="update-btn" title="See code"
-                  (click)="dg.name === 'M' ? showMeasurementCodeGate() : codeShowGates(dg); copiarCodigoGate()"
-                  style="margin-right: 10px;"><i class="fa fa-code"></i></button>
-              </td>
-            </tr>
-          </tbody>
-        </table> -->
       </div>
 
       <!-- <div class="modal-footer">
@@ -763,68 +729,118 @@
       </div>
 
       <div class="template-info-modal" style="padding: 15px;">
-        <div *ngIf="canEditTemporalField('name')" class="info-block" style="width: 93%; margin-bottom: 10px;">
+        <div class="info-block" style="width: 93%; margin-bottom: 10px;">
           <label for="editTgNameInput">Gate name:</label>
           <input id="editTgNameInput" type="text" [(ngModel)]="editingTemporalGateName"
             (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="Gate name...">
         </div>
 
-        <div *ngIf="canEditTemporalField('qubits')" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="editTgQubitsInput">Number of qubits (n):</label>
-          <input id="editTgQubitsInput" type="number" min="1" max="16" [(ngModel)]="editingTemporalGateQubits"
-            (ngModelChange)="onEditingTemporalGateParamChange()">
-        </div>
+        <!-- Dynamic form generated directly from the temporal gate's declared Python parameters -->
+        <ng-container *ngFor="let param of editingTemporalParamSpecs">
+          <ng-container [ngSwitch]="param.kind">
 
-        <!-- Parámetros específicos para Oracle o dianas marcadas [a] -->
-        <div *ngIf="canEditTemporalField('targets')" class="info-block"
-          style="width: 93%; margin-bottom: 12px; align-items: flex-start;">
-          <label for="editTgTargetsInput" style="min-width: 140px; margin-top: 6px;">Target marked value(s) [a]:</label>
-          <div style="flex: 1; display: flex; flex-direction: column;">
-            <input id="editTgTargetsInput" type="text" [(ngModel)]="editingTemporalGateTargets"
-              (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="e.g. [2, 7] or [2]">
-          </div>
-        </div>
+            <div *ngSwitchCase="'qubits'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name">{{ param.label }}:</label>
+              <input [id]="'editTgParam_' + param.name" type="number" [min]="minEditingTemporalQubits" max="16"
+                [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()">
+            </div>
 
-        <!-- Parámetros de iteraciones (k) -->
-        <div *ngIf="canEditTemporalField('iterations')" class="info-block"
-          style="width: 93%; margin-bottom: 12px; align-items: flex-start;">
-          <label for="editTgIterInput" style="min-width: 140px; margin-top: 6px;">Iterations (k):</label>
-          <div style="flex: 1; display: flex; flex-direction: column;">
-            <input id="editTgIterInput" type="number" min="1" max="100" [(ngModel)]="editingTemporalGateIterations"
-              (ngModelChange)="onEditingTemporalGateParamChange()">
-          </div>
-        </div>
+            <div *ngSwitchCase="'subqubits'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'editTgParam_' + param.name" type="number" min="1" [max]="editingTemporalGateQubits"
+                [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()" style="min-width: 0; flex: 1;">
+            </div>
 
-        <!-- Parámetros específicos para MCP -->
-        <div *ngIf="canEditTemporalField('phase')" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="editTgAlphaInput" style="min-width: 150px;">Phase (alpha):</label>
-          <input id="editTgAlphaInput" type="text" [(ngModel)]="editingTemporalGatePhase"
-            (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="pi" style="min-width: 0; flex: 1;">
-        </div>
+            <div *ngSwitchCase="'qubit_list'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'editTgParam_' + param.name" type="text"
+                [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="e.g. [0, 2]"
+                style="min-width: 0; flex: 1;">
+            </div>
 
-        <div *ngIf="canEditTemporalField('targetQubit')" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="editTgTargetInput" style="min-width: 150px;">Target qubit:</label>
-          <input id="editTgTargetInput" type="number" min="0" [max]="editingTemporalGateQubits - 1"
-            [(ngModel)]="editingTemporalGateTargetQubit" (ngModelChange)="onEditingTemporalGateParamChange()"
-            style="min-width: 0; flex: 1;">
-        </div>
+            <div *ngSwitchCase="'qubit_index'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'editTgParam_' + param.name" type="number" min="0" [max]="editingTemporalGateQubits - 1"
+                [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()" style="min-width: 0; flex: 1;">
+            </div>
 
-        <!-- Parámetros específicos para Measure -->
-        <div *ngIf="canEditTemporalField('order')" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="editTgOrderSelect">Measurement order:</label>
-          <select id="editTgOrderSelect" [(ngModel)]="editingTemporalGateOrder"
-            (ngModelChange)="onEditingTemporalGateParamChange()">
-            <option value="+">Direct (+) [0..n-1]</option>
-            <option value="-">Reverse (-) [n-1..0]</option>
-          </select>
-        </div>
+            <div *ngSwitchCase="'targets'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'editTgParam_' + param.name" type="text"
+                [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="e.g. [2, 7] or [2]"
+                style="min-width: 0; flex: 1;">
+            </div>
 
-        <!-- Parámetros específicos para Subcircuit 0 -->
-        <div *ngIf="canEditTemporalField('subValues')" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="editTgSubValsInput">Marked values:</label>
-          <input id="editTgSubValsInput" type="text" [(ngModel)]="editingTemporalGateSubValues"
-            (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="2, 7">
-        </div>
+            <div *ngSwitchCase="'iterations'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'editTgParam_' + param.name" type="number" min="1" max="100"
+                [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()" style="min-width: 0; flex: 1;">
+            </div>
+
+            <div *ngSwitchCase="'angle'" class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'editTgParam_' + param.name" type="text"
+                  [(ngModel)]="editingTemporalParamValues[param.name]"
+                  (ngModelChange)="onEditingTemporalGateParamChange()"
+                  [placeholder]="(param.defaultValue || 'pi') + ' (e.g. pi or pi/2, pi/4)'"
+                  style="min-width: 0; width: 100%; box-sizing: border-box;">
+                <small *ngIf="getMultiValueInfo(editingTemporalParamValues[param.name]).isMulti"
+                  style="color: #00796b; font-size: 11px; margin-top: 3px; display: block;">
+                  Multiple values: <strong>{{ getMultiValueInfo(editingTemporalParamValues[param.name]).display }}</strong>
+                  ({{ getMultiValueInfo(editingTemporalParamValues[param.name]).values.length }} values)
+                </small>
+              </div>
+            </div>
+
+            <div *ngSwitchCase="'controls'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'editTgParam_' + param.name" type="text"
+                [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="e.g. [0] or [0, 1]"
+                style="min-width: 0; flex: 1;">
+            </div>
+
+            <div *ngSwitchCase="'controlled'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'editTgParam_' + param.name" type="number" min="0" [max]="editingTemporalGateQubits - 1"
+                [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()" style="min-width: 0; flex: 1;">
+            </div>
+
+            <div *ngSwitchCase="'order'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'editTgParam_' + param.name">{{ param.label }}:</label>
+              <select [id]="'editTgParam_' + param.name" [(ngModel)]="editingTemporalParamValues[param.name]"
+                (ngModelChange)="onEditingTemporalGateParamChange()">
+                <option value="+">Direct (+) [0..n-1]</option>
+                <option value="-">Reverse (-) [n-1..0]</option>
+              </select>
+            </div>
+
+            <div *ngSwitchDefault class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'editTgParam_' + param.name" type="text"
+                  [(ngModel)]="editingTemporalParamValues[param.name]"
+                  (ngModelChange)="onEditingTemporalGateParamChange()"
+                  [placeholder]="(param.defaultValue || param.name) + ' (single or comma-separated, e.g. 4, 2)'"
+                  style="min-width: 0; width: 100%; box-sizing: border-box;">
+                <small *ngIf="getMultiValueInfo(editingTemporalParamValues[param.name]).isMulti"
+                  style="color: #00796b; font-size: 11px; margin-top: 3px; display: block;">
+                  Multiple values: <strong>{{ getMultiValueInfo(editingTemporalParamValues[param.name]).display }}</strong>
+                  ({{ getMultiValueInfo(editingTemporalParamValues[param.name]).values.length }} values)
+                </small>
+              </div>
+            </div>
+
+          </ng-container>
+        </ng-container>
 
         <div class="create-actions" style="margin-top: 15px; margin-bottom: 5px;">
           <button type="button" (click)="saveEditedTemporalGate()" class="save-btn">Save specifications</button>
@@ -1155,37 +1171,40 @@
             <div class="help-icon"><i class="fas fa-th"></i></div>
             <div class="help-content-desc">
               <h3>1. Grid Basics</h3>
-              <p>Use the buttons to <strong>add or remove qubits and columns</strong>. Click on an empty cell to place
-                your <b>Selected Gate</b>. Double-click or click an existing gate to remove it from the circuit.</p>
+              <p>Use the controls to <strong>add or remove qubits and columns</strong>. Select a gate from the palette
+                and click an empty cell to configure and place it. Click an existing gate to remove it.</p>
             </div>
           </div>
 
           <div class="help-card">
-            <div class="help-icon"><i class="fas fa-plus-circle"></i></div>
+            <div class="help-icon"><i class="fas fa-microchip"></i></div>
             <div class="help-content-desc">
-              <h3>2. Gate Management</h3>
-              <p>Create new gates by clicking <b>"+"</b>. Define their name, number of qubits, and Qiskit logic. You can
-                <b>Edit</b> or <b>Delete</b> existing gates in the "Manage Gates" section.
-              </p>
+              <h3>2. Basic &amp; Concrete Gates</h3>
+              <p><strong>Basic gates</strong> (including <b>H</b>, <b>X</b>, <b>CX</b>, rotations, and <b>M</b> for
+                Measurement) adapt automatically to any number of qubits <i>n</i>. You can also create fixed-size
+                <strong>User concrete gates</strong> with <b>"+"</b> and manage them anytime.</p>
             </div>
           </div>
 
           <div class="help-card">
-            <div class="help-icon"><i class="fas fa-lightbulb"></i></div>
+            <div class="help-icon"><i class="fas fa-cubes"></i></div>
             <div class="help-content-desc">
-              <h3>3. PF5 Gate Example</h3>
-              <p>To import logic: build a circuit in <b>Grover</b>, copy the <b>"Qiskit code as a function"</b>, and
-                paste
-                it into a new gate (e.g., <i>PF5</i>) in this editor. Remember to match the function name!</p>
+              <h3>3. Generic Gates &amp; Quantum DSL</h3>
+              <p>Click <b>"+"</b> in <strong>Generic gates</strong> to define parameterized components using the
+                Quantum DSL (e.g., <code>H(n) · CustomGate(n) · M(n)</code> or loops <code>[ ... ]&#123;k&#125;</code>).
+                You can reuse any generic gate you created inside new expressions and open the integrated <b>Help</b>
+                guide inside the modal for the full language reference.</p>
             </div>
           </div>
 
           <div class="help-card">
             <div class="help-icon"><i class="fas fa-file-code"></i></div>
             <div class="help-content-desc">
-              <h3>4. Export & Execute</h3>
-              <p>Add <b>Measurement</b> gates (M) to extract results. Click the <b>Code (<i class="fa fa-code"></i>)</b>
-                icon to view, copy, transpile, or execute your generated Qiskit circuit.</p>
+              <h3>4. Measurement, Temporal Gates &amp; Export</h3>
+              <p>Place <b>M</b> from <b>Basic gates</b> (direct <code>+</code> or reverse <code>-</code> order) or
+                include <code>M(n)</code> inside a generic gate. Save configured instances as <b>Temporal gates</b> for
+                quick reuse, then click the <b>Code (<i class="fa fa-code"></i>)</b> icon to generate, copy, transpile,
+                or execute the full Qiskit circuit with all dependencies resolved automatically.</p>
             </div>
           </div>
         </div>
@@ -1241,7 +1260,13 @@
                 </label>
                 <select id="dslTemplateSelect" [(ngModel)]="selectedDslTemplateId"
                   (ngModelChange)="onDslTemplateChange($event)">
-                  <option *ngFor="let t of dslGateTemplates" [value]="t.id">{{ t.name }}</option>
+                  <option value="custom">Start from scratch (Empty)</option>
+                  <optgroup *ngIf="userDslTemplates.length > 0" label="Your Generic Gates (Reuse Expression)">
+                    <option *ngFor="let t of userDslTemplates" [value]="t.id">{{ t.name }}</option>
+                  </optgroup>
+                  <optgroup *ngIf="starterDslTemplates.length > 0" label="Starter Patterns">
+                    <option *ngFor="let t of starterDslTemplates" [value]="t.id">{{ t.name }}</option>
+                  </optgroup>
                 </select>
               </div>
             </div>
@@ -1276,13 +1301,16 @@
                   <i class="fas fa-code"></i> DSL Expression:
                 </span>
                 <span class="dsl-expr-hint">
-                  Compose operations with <code>·</code> or loops with <code>[ ]&#123;k&#125;</code>
+                  Reserved: <code>n</code> (total qubits), <code>pi</code> &middot; Click <strong>Control</strong> below to compose steps, loops, or specific qubits
                 </span>
               </div>
 
-              <textarea id="dslExpr" class="template-code-create dsl-code-area dsl-expr-textarea"
-                placeholder="e.g. MyGate = H(n) · X(n) or Grover = h(n) · [O(n, [a]) · D(n)]{k}"
-                [(ngModel)]="newDslGateExpression" (ngModelChange)="onDslExpressionChange()">
+              <textarea #dslExprInput id="dslExpr" class="template-code-create dsl-code-area dsl-expr-textarea"
+                placeholder="e.g. MyGate = H(n) · CustomGate(n) · M(n) or Grover = H(n) · [Oracle(n, [a]) · Diffuser(n)]{k} · M(n)"
+                [(ngModel)]="newDslGateExpression" (ngModelChange)="onDslExpressionChange()"
+                (click)="updateDslCursor($event)" (keyup)="updateDslCursor($event)"
+                (select)="updateDslCursor($event)" (focus)="updateDslCursor($event)"
+                (blur)="updateDslCursor($event)">
               </textarea>
 
               <div *ngIf="dslCompileError" class="dsl-error-banner">
@@ -1309,7 +1337,7 @@
                 </button>
                 <button type="button" class="dsl-palette-tab" [class.active]="dslPaletteCategory === 'blocks'"
                   (click)="setDslPaletteCategory('blocks')">
-                  <i class="fas fa-cubes"></i> Generic Blocks
+                  <i class="fas fa-cubes"></i> Generic Gates
                 </button>
               </div>
 
@@ -1356,26 +1384,60 @@
                         class="dsl-token-count-badge">{{ item.count }}</span>
                     </button>
                     <div *ngIf="commonDslTokens.length === 0" class="dsl-empty-common">
-                      <span>No tokens used yet. Click any gate in Control, Basic Gates or Blocks to add it here.</span>
+                      <span>No tokens used yet. Click any gate in Control, Basic Gates or Generic Gates to add it here.</span>
                     </div>
                   </div>
                 </div>
 
                 <!-- 2. Control Category -->
-                <div *ngIf="dslPaletteCategory === 'control'" class="dsl-palette-row">
-                  <button type="button" class="dsl-token-btn dsl-token-control" (click)="insertDslToken(' · ')"
-                    title="Composition sequence">· (Sequence)</button>
-                  <button type="button" class="dsl-token-btn dsl-token-control" (click)="insertDslToken('[ ]{k}')"
-                    title="Repeat block k times">[ ]&#123;k&#125; (Loop)</button>
-                  <span class="dsl-category-hint">Structural operators for sequence and repetition.</span>
+                <div *ngIf="dslPaletteCategory === 'control'" class="dsl-control-grid">
+                  <button type="button" class="dsl-control-card" (click)="insertDslToken(' · ')"
+                    title="Apply the next gate after the previous one">
+                    <div class="dsl-control-card-top">
+                      <span class="dsl-control-badge">·</span>
+                      <span class="dsl-control-name">Next step</span>
+                    </div>
+                    <span class="dsl-control-desc">Run gates one after another</span>
+                    <code class="dsl-control-ex">H(n) · X(n)</code>
+                  </button>
+
+                  <button type="button" class="dsl-control-card" (click)="insertDslToken('[ ]{k}')"
+                    title="Repeat a group of gates k times">
+                    <div class="dsl-control-card-top">
+                      <span class="dsl-control-badge">[ ]&#123;k&#125;</span>
+                      <span class="dsl-control-name">Repeat loop</span>
+                    </div>
+                    <span class="dsl-control-desc">Repeat a block k times</span>
+                    <code class="dsl-control-ex">[Oracle(n, [a]) · Diffuser(n)]&#123;k&#125;</code>
+                  </button>
+
+                  <button type="button" class="dsl-control-card" (click)="insertDslToken(' ⊗ ')"
+                    title="Stack two gates on top & bottom qubits at the same time (also supports ||)">
+                    <div class="dsl-control-card-top">
+                      <span class="dsl-control-badge">⊗</span>
+                      <span class="dsl-control-name">Split qubits (Parallel)</span>
+                    </div>
+                    <span class="dsl-control-desc">Top qubits + bottom qubits at once</span>
+                    <code class="dsl-control-ex">H(n - 1) ⊗ X(1)</code>
+                  </button>
+
+                  <button type="button" class="dsl-control-card" (click)="insertDslToken(' @ [0, 1]')"
+                    title="Apply a gate only to specific qubits (e.g. @ [n - 1], @ [0, 2], @ [0..m-1])">
+                    <div class="dsl-control-card-top">
+                      <span class="dsl-control-badge">&#64; [...]</span>
+                      <span class="dsl-control-name">Specific qubits</span>
+                    </div>
+                    <span class="dsl-control-desc">Pick exact wires or a range (a..b)</span>
+                    <code class="dsl-control-ex">X(1) &#64; [n - 1] &nbsp;/&nbsp; H(m) &#64; [0..m-1]</code>
+                  </button>
                 </div>
 
-                <!-- 3. Basic Gates Category -->
+                <!-- 3. Basic Gates Category (dynamically loaded from database) -->
                 <div *ngIf="dslPaletteCategory === 'basic'" class="dsl-palette-basic-view">
                   <!-- Subcategory Filter Pills -->
                   <div class="dsl-subfilter-bar">
                     <button type="button" class="dsl-subpill" [class.active]="dslBasicSubCategory === 'all'"
-                      (click)="setDslBasicSubCategory('all')">All (26)</button>
+                      (click)="setDslBasicSubCategory('all')">All ({{ basicGates.length }})</button>
                     <button type="button" class="dsl-subpill" [class.active]="dslBasicSubCategory === 'half'"
                       (click)="setDslBasicSubCategory('half')">Half Turns</button>
                     <button type="button" class="dsl-subpill" [class.active]="dslBasicSubCategory === 'quarter'"
@@ -1386,98 +1448,33 @@
                       (click)="setDslBasicSubCategory('controlled')">Controlled</button>
                     <button type="button" class="dsl-subpill" [class.active]="dslBasicSubCategory === 'rotations'"
                       (click)="setDslBasicSubCategory('rotations')">Rotations</button>
+                    <button type="button" class="dsl-subpill" [class.active]="dslBasicSubCategory === 'measurement'"
+                      (click)="setDslBasicSubCategory('measurement')">Measurement</button>
                   </div>
 
-                  <!-- Buttons Grid / Groups -->
+                  <!-- Dynamic DB Basic Gates -->
                   <div class="dsl-palette-buttons-flow">
-                    <!-- Half Turns -->
-                    <ng-container *ngIf="dslBasicSubCategory === 'all' || dslBasicSubCategory === 'half'">
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('H(n)')">H(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('X(n)')">X(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Y(n)')">Y(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Z(n)')">Z(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Swap(n)')">Swap(n)</button>
-                    </ng-container>
-
-                    <!-- Quarter Turns -->
-                    <ng-container *ngIf="dslBasicSubCategory === 'all' || dslBasicSubCategory === 'quarter'">
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('S(n)')">S(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('S^-1(n)')">S^-1(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('X^½(n)')">X^½(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('X^-½(n)')">X^-½(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Y^½(n)')">Y^½(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Y^-½(n)')">Y^-½(n)</button>
-                    </ng-container>
-
-                    <!-- Eighth Turns -->
-                    <ng-container *ngIf="dslBasicSubCategory === 'all' || dslBasicSubCategory === 'eighth'">
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('T(n)')">T(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('T^-1(n)')">T^-1(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('X^¼(n)')">X^¼(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('X^-¼(n)')">X^-¼(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Y^¼(n)')">Y^¼(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Y^-¼(n)')">Y^-¼(n)</button>
-                    </ng-container>
-
-                    <!-- Controlled -->
-                    <ng-container *ngIf="dslBasicSubCategory === 'all' || dslBasicSubCategory === 'controlled'">
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('CX(n)')">CX(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('CY(n)')">CY(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('CZ(n)')">CZ(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('CH(n)')">CH(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('CCX(n)')">CCX(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('CSwap(n)')">CSwap(n)</button>
-                    </ng-container>
-
-                    <!-- Rotations -->
-                    <ng-container *ngIf="dslBasicSubCategory === 'all' || dslBasicSubCategory === 'rotations'">
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Rx(n)')">Rx(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Ry(n)')">Ry(n)</button>
-                      <button type="button" class="dsl-token-btn dsl-token-basic"
-                        (click)="insertDslToken('Rz(n)')">Rz(n)</button>
-                    </ng-container>
+                    <button *ngFor="let bg of filteredDslBasicGates" type="button" class="dsl-token-btn dsl-token-basic"
+                      (click)="insertDslToken(getDslTokenForGate(bg))" [title]="bg.description || bg.name">
+                      {{ getDslTokenForGate(bg) }}
+                    </button>
+                    <span *ngIf="filteredDslBasicGates.length === 0" class="dsl-category-hint">
+                      No basic gates loaded in this category.
+                    </span>
                   </div>
                 </div>
 
-                <!-- 4. Generic Blocks Category -->
-                <div *ngIf="dslPaletteCategory === 'blocks'" class="dsl-palette-row">
-                  <button type="button" class="dsl-token-btn dsl-token-block"
-                    (click)="insertDslToken('Oracle(n, [a])')">Oracle(n, [a])</button>
-                  <button type="button" class="dsl-token-btn dsl-token-block"
-                    (click)="insertDslToken('Diffuser(n)')">Diffuser(n)</button>
-                  <button type="button" class="dsl-token-btn dsl-token-block"
-                    (click)="insertDslToken('MCP(n, pi, n-1)')">MCP(n, pi, n-1)</button>
-                  <button type="button" class="dsl-token-btn dsl-token-block"
-                    (click)="insertDslToken('Binary(n, m)')">Binary(n, m)</button>
-                  <button type="button" class="dsl-token-btn dsl-token-block"
-                    (click)="insertDslToken('Measure(n, \'+\')')">Measure(n, '+')</button>
-                  <button type="button" class="dsl-token-btn dsl-token-block"
-                    (click)="insertDslToken('Grover(n, [a], k)')">Grover(n, [a], k)</button>
+                <!-- 4. Generic Gates Category (including user-created generic gates from database) -->
+                <div *ngIf="dslPaletteCategory === 'blocks'" class="dsl-palette-buttons-flow">
+                  <button *ngFor="let dg of dslGenericGatesForPalette" type="button"
+                    class="dsl-token-btn dsl-token-block" (click)="insertDslToken(getDslTokenForGate(dg))"
+                    [title]="dg.description || ('Insert generic gate ' + dg.name)">
+                    {{ getDslTokenForGate(dg) }}
+                  </button>
+                  <span *ngIf="dslGenericGatesForPalette.length === 0" class="dsl-category-hint">
+                    No other generic gates available yet. Any generic gate you save will appear here so you can reuse it
+                    inside new expressions.
+                  </span>
                 </div>
               </div>
             </div>
@@ -1521,6 +1518,13 @@
               [(ngModel)]="newDslGateCode" (ngModelChange)="onDslCodeChange()" spellcheck="false">
             </textarea>
           </div>
+
+          <!-- Live Quirk-style Visual Circuit Preview (auto-synced with both DSL & Python tabs) -->
+          <app-dsl-circuit-preview
+            [expression]="dslEditorTab === 'dsl' ? newDslGateExpression : ''"
+            [pythonCode]="newDslGateCode"
+            [dbGates]="getAllDbGates()">
+          </app-dsl-circuit-preview>
 
           <!-- 3. Modal Actions Footer -->
           <div class="create-actions dsl-modal-footer">
@@ -1589,240 +1593,339 @@
 
                 <div class="floating-help-card">
                   <h4><i class="fas fa-magic"></i> What is a Generic Gate?</h4>
-                  <p>Unlike standard quantum gates that have a fixed number of qubits, <strong>Generic Gates</strong>
-                    are
-                    parameterized, scalable components. They dynamically adjust to any number of qubits <span
-                      class="dsl-help-code">n</span> when placed onto your circuit grid.</p>
+                  <p>Unlike fixed-size concrete gates, <strong>Generic Gates</strong> are parameterized, scalable
+                    building blocks stored in the database. They dynamically adapt to any number of qubits <span
+                      class="dsl-help-code">n</span> (and optional parameters like target states <span
+                      class="dsl-help-code">[a]</span> or iterations <span class="dsl-help-code">k</span>) when placed
+                    onto your circuit grid.</p>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-route"></i> 3-Step Creation Workflow</h4>
+                  <h4><i class="fas fa-route"></i> 4-Step Creation &amp; Reuse Workflow</h4>
                   <ul>
-                    <li><strong>1. Choose a Starting Point:</strong> Select a pre-built mathematical template (e.g.,
-                      Diffuser,
-                      Oracle, Initial Superposition) or start custom from scratch.</li>
-                    <li><strong>2. Define via DSL or Python:</strong> Write high-level algebraic expressions using the
-                      concatenation operator (<span class="dsl-help-code">·</span>) or edit the generated Qiskit Python
-                      code
-                      directly. Both views stay in live bi-directional sync!</li>
-                    <li><strong>3. Save and Place:</strong> Save your gate to the database. It appears in the Quantum
-                      DSL
-                      palette. Click on an empty grid cell to configure the target qubits <span
-                        class="dsl-help-code">n</span>
-                      and place it into your circuit.</li>
+                    <li><strong>1. Start from Scratch or a Template:</strong> Name your gate and optionally pick a
+                      template preset as a starting point.</li>
+                    <li><strong>2. Compose with Quantum DSL (or Python):</strong> Combine <strong>Basic Gates</strong>
+                      (including <span class="dsl-help-code">H(n)</span>, <span class="dsl-help-code">X(n)</span>,
+                      <span class="dsl-help-code">CX(n)</span>, rotations, and <span class="dsl-help-code">M(n)</span>
+                      for measurement), <strong>Control</strong> operators (<span class="dsl-help-code">·</span> and
+                      <span class="dsl-help-code">[ ... ]&#123;k&#125;</span>), and <strong>your own saved Generic
+                        Gates</strong> from the <strong>Generic Gates</strong> tab. DSL and Qiskit Python stay in live
+                      bi-directional sync.</li>
+                    <li><strong>3. Save to Database:</strong> Click <strong>Save Gate</strong>. Your new gate appears in
+                      the main editor under <strong>Generic gates</strong> and becomes immediately reusable inside other
+                      DSL expressions!</li>
+                    <li><strong>4. Place &amp; Generate Code:</strong> Place your gate on the grid and click
+                      <strong>Code</strong>. The backend automatically resolves every nested gate dependency in the
+                      right order and emits runnable Qiskit code.</li>
                   </ul>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-columns"></i> Integrated Side-by-Side Help</h4>
-                  <p>This guide displays side-by-side with your code and expressions. You can switch between guide tabs
-                    anytime
-                    or click the <i class="fas fa-question-circle"></i> buttons next to any input field to jump directly
-                    to its explanation.</p>
+                  <h4><i class="fas fa-cubes"></i> Hierarchical Composition</h4>
+                  <p>You can build complex algorithms layer by layer. For example, create <span
+                      class="dsl-help-code">Prep</span> = <span class="dsl-help-code">H(n) · X(n)</span>, save it, and
+                    then create <span class="dsl-help-code">MyAlg</span> = <span class="dsl-help-code">Prep(n) ·
+                      [Oracle(n, [a]) · Diffuser(n)]&#123;k&#125; · M(n)</span> (or even <span class="dsl-help-code">Prep()</span>
+                    for 0-argument shorthand).</p>
                 </div>
               </div>
 
               <!-- Tab 2: Templates -->
               <div class="floating-help-section" *ngIf="dslHelpActiveTab === 'template'">
-                <h3><i class="fas fa-layer-group"></i> Generic Gate Templates Guide</h3>
-                <p>Templates provide pre-configured, mathematically verified quantum building blocks ready to use or
-                  customize:</p>
+                <h3><i class="fas fa-layer-group"></i> Common Building Blocks &amp; Examples</h3>
+                <p>Start from scratch or pick a DB-backed preset in <strong>Template Preset</strong>. You can also copy
+                  any of these valid DSL patterns directly:</p>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-wave-square"></i> Grover Diffuser &mdash; <code>Diffuser</code></h4>
-                  <p><strong>Formula:</strong> <span class="dsl-help-code">h(n) · x(n) · mcp(n, pi, n-1) · x(n) ·
-                      h(n)</span>
-                  </p>
-                  <p>Performs inversion about the average state, amplifying marked state probabilities in Grover's
-                    search
-                    algorithm across <span class="dsl-help-code">n</span> qubits.</p>
+                  <h4><i class="fas fa-redo"></i> Complete Grover Algorithm &mdash; <code>Grover</code></h4>
+                  <p><strong>Formula:</strong> <span class="dsl-help-code">Grover = H(n) · [ Oracle(n, [a]) · Diffuser(n)
+                      ]&#123;k&#125; · M(n)</span></p>
+                  <p>Prepares uniform superposition, repeats <span class="dsl-help-code">Oracle(n, [a])</span> and <span
+                      class="dsl-help-code">Diffuser(n)</span> <span class="dsl-help-code">k</span> times, and ends with
+                    a measurement layer <span class="dsl-help-code">M(n)</span>.</p>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-crosshairs"></i> Grover Oracle &mdash; <code>Oracle</code></h4>
-                  <p><strong>Formula:</strong> <span class="dsl-help-code">Binary(n, m) · mcp(n, pi, n-1) · Binary(n,
-                      m)</span></p>
-                  <p>Marks target state index <span class="dsl-help-code">m</span> by inverting its quantum phase using
-                    X
-                    bit-flips and a multi-controlled phase flip.</p>
+                  <h4><i class="fas fa-project-diagram"></i> Multi-Controlled Phase &amp; CUZ &mdash; <code>MCP</code> / <code>CUZ</code></h4>
+                  <p><strong>MCP (Basic gate):</strong> <span class="dsl-help-code">MCP(n, pi, [controls], controlled)</span></p>
+                  <p><strong>CUZ (Generic gate):</strong> <span class="dsl-help-code">CUZ = MCP(n, pi, [control], controlled)</span></p>
+                  <p>Applies a phase rotation of angle <span class="dsl-help-code">alpha</span> (default <span
+                      class="dsl-help-code">pi</span>) controlled by specific qubit(s) <span
+                      class="dsl-help-code">[controls]</span> onto the <span class="dsl-help-code">controlled</span>
+                    qubit. Works with 1 control (e.g., <span class="dsl-help-code">[0]</span>) or multiple controls
+                    (e.g., <span class="dsl-help-code">[0, 1, 2]</span>).</p>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-atom"></i> Initial Superposition &mdash; <code>InitialH</code></h4>
-                  <p><strong>Formula:</strong> <span class="dsl-help-code">h(n)</span></p>
-                  <p>Applies a Hadamard gate across all <span class="dsl-help-code">n</span> qubits simultaneously to
-                    create
-                    an equal superposition state.</p>
+                  <h4><i class="fas fa-ruler"></i> Measurement Layer &mdash; <code>M(n)</code></h4>
+                  <p><strong>Formula:</strong> <span class="dsl-help-code">M(n)</span>, <span
+                      class="dsl-help-code">M(n, '+')</span> or <span class="dsl-help-code">M(n, '-')</span></p>
+                  <p>Measures all <span class="dsl-help-code">n</span> qubits into classical bits in direct (<span
+                      class="dsl-help-code">'+'</span>, default: <span class="dsl-help-code">0..n-1</span>) or reverse
+                    (<span class="dsl-help-code">'-'</span>: <span class="dsl-help-code">n-1..0</span>) order. Also
+                    available directly under <strong>Basic gates</strong> on the main palette.</p>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-project-diagram"></i> Multi-Controlled Phase &mdash; <code>MCP</code></h4>
-                  <p><strong>Formula:</strong> <span class="dsl-help-code">mcp(n, pi, n-1)</span></p>
-                  <p>Applies a phase shift of angle <span class="dsl-help-code">alpha</span> (default &pi;) controlled
-                    by
-                    <span class="dsl-help-code">n-1</span> qubits targeted on qubit <span
-                      class="dsl-help-code">n-1</span>.
-                  </p>
+                  <h4><i class="fas fa-columns"></i> Splitting Qubits &amp; Picking Specific Wires (<code>⊗</code> &amp; <code>&#64;</code>)</h4>
+                  <p><strong>Split top &amp; bottom qubits in parallel (<code>⊗</code>):</strong>
+                    <span class="dsl-help-code">H(n - 1) ⊗ X(1)</span> applies <span class="dsl-help-code">H</span>
+                    to the first <span class="dsl-help-code">n - 1</span> qubits (<span class="dsl-help-code">q0..q(n-2)</span>)
+                    and <span class="dsl-help-code">X</span> to the last qubit (<span class="dsl-help-code">q(n-1)</span>)
+                    in the same step. You can also use a variable like <span class="dsl-help-code">H(m) ⊗ X(n - m)</span>.</p>
+                  <p><strong>Target exact qubits (<code>&#64;</code>):</strong>
+                    <span class="dsl-help-code">X(1) &#64; [n - 1]</span> applies <span class="dsl-help-code">X</span>
+                    only to the last qubit; <span class="dsl-help-code">H(2) &#64; [0, 2]</span> applies
+                    <span class="dsl-help-code">H</span> only to <span class="dsl-help-code">q0</span> and
+                    <span class="dsl-help-code">q2</span>; <span class="dsl-help-code">H(m) &#64; [0..m-1]</span>
+                    applies <span class="dsl-help-code">H</span> to qubits <span class="dsl-help-code">0</span> through
+                    <span class="dsl-help-code">m - 1</span>.</p>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-tachometer-alt"></i> Measurement Layer &mdash; <code>Measure</code></h4>
-                  <p><strong>Formula:</strong> <span class="dsl-help-code">M(n, '+')</span></p>
-                  <p>Measures all <span class="dsl-help-code">n</span> qubits into classical registers in direct (<span
-                      class="dsl-help-code">'+'</span>) or reverse (<span class="dsl-help-code">'-'</span>) order.</p>
-                </div>
-
-                <div class="floating-help-card">
-                  <h4><i class="fas fa-redo"></i> Grover Iteration Block &mdash; <code>GroverIter</code></h4>
-                  <p><strong>Formula:</strong> <span class="dsl-help-code">[ Binary(n, m) · mcp(n, pi, n-1) · Binary(n,
-                      m) ·
-                      h(n) · x(n) · mcp(n, pi, n-1) · x(n) · h(n) ]&#123;k&#125;</span></p>
-                  <p>Composite subcircuit chaining Oracle and Diffuser repeated <span class="dsl-help-code">k</span>
-                    times in
-                    sequence.</p>
+                  <h4><i class="fas fa-cubes"></i> Reusing Your Own Generic Gate</h4>
+                  <p><strong>Formula:</strong> <span class="dsl-help-code">FullPipeline = H(n) · CustomGenericGate(n) ·
+                      M(n)</span> or <span class="dsl-help-code">CustomGenericGate()</span></p>
+                  <p>Any saved generic gate appears in the <strong>Generic Gates</strong> palette tab. Click it to
+                    insert its call token into your expression; its definition is automatically resolved when generating
+                    final Qiskit code.</p>
                 </div>
               </div>
 
               <!-- Tab 3: DSL Syntax -->
               <div class="floating-help-section" *ngIf="dslHelpActiveTab === 'dsl'">
                 <h3><i class="fas fa-code"></i> Quantum DSL Syntax Reference</h3>
-                <p>Compose quantum operations chronologically from left to right using algebraic concatenation:</p>
+                <p>Expressions are evaluated left-to-right (chronological circuit order). Optionally prefix an
+                  expression with <span class="dsl-help-code">GateName = ...</span> to set the gate name automatically.
+                </p>
 
                 <table class="dsl-help-table">
                   <thead>
                     <tr>
                       <th>Syntax</th>
-                      <th>Operation</th>
+                      <th>Category</th>
                       <th>Description</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr>
                       <td><span class="dsl-help-code">A · B</span> or <span class="dsl-help-code">A * B</span></td>
-                      <td>Sequential Concatenation</td>
-                      <td>Executes operation <span class="dsl-help-code">A</span>, followed chronologically by <span
+                      <td>Sequence</td>
+                      <td>Applies <span class="dsl-help-code">A</span> followed chronologically by <span
                           class="dsl-help-code">B</span>.</td>
                     </tr>
                     <tr>
-                      <td><span class="dsl-help-code">h(n)</span></td>
-                      <td>Hadamard Layer</td>
-                      <td>Applies Hadamard <span class="dsl-help-code">H</span> to all <span
-                          class="dsl-help-code">n</span>
-                        qubits in parallel.</td>
+                      <td><span class="dsl-help-code">A ⊗ B</span> or <span class="dsl-help-code">A || B</span></td>
+                      <td>Tensor Product (Parallel)</td>
+                      <td>Applies <span class="dsl-help-code">A</span> and <span class="dsl-help-code">B</span> in
+                        parallel on contiguous disjoint sub-registers (e.g. <span class="dsl-help-code">H(n - 1) ⊗
+                          X(1)</span> or <span class="dsl-help-code">H(m) ⊗ X(n - m)</span>). Use <span
+                          class="dsl-help-code">I(k)</span> to skip wires.</td>
                     </tr>
                     <tr>
-                      <td><span class="dsl-help-code">x(n)</span></td>
-                      <td>Pauli-X Layer</td>
-                      <td>Applies bit-flip <span class="dsl-help-code">X</span> NOT gate to all <span
-                          class="dsl-help-code">n</span> qubits.</td>
-                    </tr>
-                    <tr>
-                      <td><span class="dsl-help-code">Binary(n, m)</span></td>
-                      <td>State Encoder</td>
-                      <td>Applies <span class="dsl-help-code">X</span> gates to qubits where the binary representation
-                        of
-                        integer <span class="dsl-help-code">m</span> has bit 0.</td>
-                    </tr>
-                    <tr>
-                      <td><span class="dsl-help-code">mcp(n, alpha, target)</span></td>
-                      <td>Multi-Controlled Phase</td>
-                      <td>Phase shift of angle <span class="dsl-help-code">alpha</span> controlled by <span
-                          class="dsl-help-code">n-1</span> qubits on <span class="dsl-help-code">target</span> qubit.
-                      </td>
-                    </tr>
-                    <tr>
-                      <td><span class="dsl-help-code">M(n, '+')</span> or <span class="dsl-help-code">M(n, '-')</span>
-                      </td>
-                      <td>Measurement Layer</td>
-                      <td>Measures all <span class="dsl-help-code">n</span> qubits into classical registers direct
-                        (<span class="dsl-help-code">'+'</span>) or reverse (<span class="dsl-help-code">'-'</span>).
-                      </td>
+                      <td><span class="dsl-help-code">G &#64; [0, 2]</span>, <span class="dsl-help-code">G &#64; [a..b]</span>,
+                        <span class="dsl-help-code">G() &#64; [qs]</span></td>
+                      <td>Target Qubit Wires</td>
+                      <td>Applies a gate or block to specific qubit indices (<span class="dsl-help-code">&#64; [n - 1]</span>,
+                        <span class="dsl-help-code">&#64; [0, 2]</span>), an inclusive range (<span
+                          class="dsl-help-code">&#64; [0..m-1]</span>), or a parameterized wire list (<span
+                          class="dsl-help-code">&#64; [qs]</span>).</td>
                     </tr>
                     <tr>
                       <td><span class="dsl-help-code">[ expr ]&#123;k&#125;</span></td>
-                      <td>Loop / Repetition</td>
-                      <td>Repeats the enclosed quantum operation <span class="dsl-help-code">k</span> times in sequence.
+                      <td>Repetition Loop</td>
+                      <td>Repeats the enclosed sub-expression <span class="dsl-help-code">k</span> times (variable <span
+                          class="dsl-help-code">k</span> or literal integer like <span
+                          class="dsl-help-code">&#123;3&#125;</span>).</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">H(n)</span>, <span class="dsl-help-code">X(n)</span>, <span
+                          class="dsl-help-code">Y(n)</span>, <span class="dsl-help-code">Z(n)</span></td>
+                      <td>Half Turns (Basic)</td>
+                      <td>Applies the basic gate across all <span class="dsl-help-code">n</span> qubits.</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">S(n)</span>, <span class="dsl-help-code">S^-1(n)</span>, <span
+                          class="dsl-help-code">X^½(n)</span>, <span class="dsl-help-code">T(n)</span>, <span
+                          class="dsl-help-code">T^-1(n)</span></td>
+                      <td>Quarter &amp; Eighth Turns</td>
+                      <td>Phase and root-of-Pauli basic gates (supports inverse <span class="dsl-help-code">^-1</span>
+                        and roots <span class="dsl-help-code">^½</span>, <span class="dsl-help-code">^¼</span>).</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">CX(n)</span>, <span class="dsl-help-code">CY(n)</span>, <span
+                          class="dsl-help-code">CZ(n)</span>, <span class="dsl-help-code">CCX(n)</span>, <span
+                          class="dsl-help-code">SWAP(n)</span></td>
+                      <td>Controlled (Basic)</td>
+                      <td>Multi-qubit entangling &amp; controlled gates (requires <span class="dsl-help-code">n &ge;
+                          2</span> or <span class="dsl-help-code">n &ge; 3</span> for CCX).</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">MCP(n, pi, [controls], controlled)</span></td>
+                      <td>Multi-Controlled Phase (Basic)</td>
+                      <td>Qiskit <span class="dsl-help-code">mcp</span> gate: applies phase angle (e.g., <span
+                          class="dsl-help-code">pi</span>, <span class="dsl-help-code">pi/2</span>) controlled by
+                        specific qubit(s) <span class="dsl-help-code">[controls]</span> on <span
+                          class="dsl-help-code">controlled</span>.</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">CUZ(n, [control], controlled)</span></td>
+                      <td>Controlled-Z (Generic)</td>
+                      <td>Defined as <span class="dsl-help-code">MCP(n, pi, [control], controlled)</span>. Defaults to 1
+                        control (<span class="dsl-help-code">[0]</span> &rarr; <span class="dsl-help-code">1</span>) and
+                        supports multiple controls when passing a list.</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">Rx(n)</span>, <span class="dsl-help-code">Ry(n)</span>, <span
+                          class="dsl-help-code">Rz(n)</span></td>
+                      <td>Rotations (Basic)</td>
+                      <td>Parameterized Pauli rotation layers across <span class="dsl-help-code">n</span> qubits.</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">M(n)</span>, <span class="dsl-help-code">M(n, '+')</span>, <span
+                          class="dsl-help-code">M(n, '-')</span>, <span class="dsl-help-code">M()</span></td>
+                      <td>Measurement (Basic)</td>
+                      <td>Measures all <span class="dsl-help-code">n</span> qubits into classical bits (direct <span
+                          class="dsl-help-code">'+'</span> or reverse <span class="dsl-help-code">'-'</span>).</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">Oracle(n, [a])</span> / <span class="dsl-help-code">Diffuser(n)</span></td>
+                      <td>Generic Blocks</td>
+                      <td>Oracle marking targets <span class="dsl-help-code">[a]</span> and Diffuser over <span
+                          class="dsl-help-code">n</span> qubits.</td>
+                    </tr>
+                    <tr>
+                      <td><span class="dsl-help-code">MyGate(n)</span> or <span class="dsl-help-code">MyGate()</span>
                       </td>
+                      <td>User Generic Gate</td>
+                      <td>Calls any saved user-created generic gate by name. If <span class="dsl-help-code">()</span> is
+                        used on an <span class="dsl-help-code">n</span>-parameterized gate, <span
+                          class="dsl-help-code">n</span> is forwarded automatically.</td>
                     </tr>
                   </tbody>
                 </table>
 
                 <div class="floating-help-card" style="margin-top: 12px;">
-                  <h4><i class="fas fa-lightbulb"></i> Pro-Tip: Quick Tokens</h4>
-                  <p>Click any token button (<span class="dsl-help-code">·</span>, <span
-                      class="dsl-help-code">h(n)</span>,
-                    <span class="dsl-help-code">x(n)</span>, etc.) directly beneath the textarea to automatically insert
-                    the
-                    syntax at your cursor position.
-                  </p>
+                  <h4><i class="fas fa-sliders-h"></i> Reserved Keywords &amp; Custom Variables</h4>
+                  <ul>
+                    <li><span class="dsl-help-code">n</span> <strong>(Reserved)</strong>: Always represents the
+                      <strong>total number of qubits</strong> of the composite gate (<span
+                        class="dsl-help-code">QuantumCircuit(n)</span>). It cannot be used as a gate name or list
+                      parameter and is always requested when placing the gate on the grid.</li>
+                    <li><span class="dsl-help-code">pi</span> <strong>(Reserved constant)</strong>: Mathematical
+                      constant &pi; (supports expressions like <span class="dsl-help-code">pi/2</span>, <span
+                        class="dsl-help-code">pi/4</span>).</li>
+                    <li><strong>Sub-registers &amp; wire variables</strong>: Passing another variable as a gate size
+                      (e.g. <span class="dsl-help-code">H(m) ⊗ X(n - m)</span>) or targeting wires (e.g. <span
+                        class="dsl-help-code">H() &#64; [qs]</span> or <span class="dsl-help-code">X(1) &#64; q</span>)
+                      automatically prompts for those sub-register sizes / qubit indices (validated within <span
+                        class="dsl-help-code">0..n-1</span>) when placing on the grid.</li>
+                    <li><strong>Any other variable name</strong>: You can freely choose names for loops (<span
+                        class="dsl-help-code">k</span>, <span class="dsl-help-code">reps</span>), target lists (<span
+                        class="dsl-help-code">[a]</span>, <span class="dsl-help-code">[targets]</span>), angles (<span
+                        class="dsl-help-code">alpha</span>, <span class="dsl-help-code">theta</span>), controls (<span
+                        class="dsl-help-code">[control]</span>), controlled qubits, etc. Every variable is detected
+                      automatically and prompted when placing the gate on the grid.</li>
+                  </ul>
+                </div>
+
+                <div class="floating-help-card">
+                  <h4><i class="fas fa-lightbulb"></i> Pro-Tip: Quick Insertion Palette</h4>
+                  <p>Use the tabs below the expression box (<strong>Common</strong>, <strong>Control</strong>,
+                    <strong>Basic Gates</strong>, <strong>Generic Gates</strong>) to click and insert valid tokens at
+                    your cursor. <strong>Common</strong> automatically tracks your <em>Most Used</em> and
+                    <em>Recent</em> tokens.</p>
                 </div>
               </div>
 
               <!-- Tab 4: Qiskit Code -->
               <div class="floating-help-section" *ngIf="dslHelpActiveTab === 'code'">
-                <h3><i class="fab fa-python"></i> Python / Qiskit Live Bi-directional Sync</h3>
+                <h3><i class="fab fa-python"></i> Qiskit Code Generation &amp; Sync</h3>
 
                 <div class="floating-help-card">
                   <h4><i class="fas fa-sync-alt"></i> Live Bi-Directional Synchronization</h4>
-                  <p>QuCo features a real-time bi-directional compiler:</p>
                   <ul>
-                    <li><strong>DSL &rarr; Python:</strong> Typing or modifying the DSL formula immediately generates
-                      the
-                      corresponding Qiskit Python implementation.</li>
-                    <li><strong>Python &rarr; DSL:</strong> Editing or pasting valid Qiskit code decompiles the quantum
-                      logic
-                      back into the equivalent high-level DSL formula in real time!</li>
+                    <li><strong>DSL &rarr; Python:</strong> Editing the DSL expression immediately compiles it into a
+                      clean Qiskit generator function calling the corresponding <span
+                        class="dsl-help-code">get&#123;Gate&#125;(...)</span> helpers.</li>
+                    <li><strong>Python &rarr; DSL:</strong> Editing the Qiskit code in the Python tab decompiles calls
+                      and loops back into the equivalent DSL expression in real time.</li>
                   </ul>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-file-code"></i> Generator Function Contract</h4>
-                  <p>The code must define a function named <span class="dsl-help-code">def get&#123;GateName&#125;(n =
-                      4,
-                      ...):</span> that creates a <span class="dsl-help-code">QuantumCircuit</span>, applies the gates,
-                    and
-                    returns the unitary as a custom gate via <span class="dsl-help-code">return
-                      qc.to_gate(label='...')</span>.</p>
+                  <h4><i class="fas fa-file-code"></i> Unitary Gates vs. Measurement Instructions</h4>
+                  <ul>
+                    <li><strong>Pure Unitary Gates:</strong> Use <span class="dsl-help-code">U = QuantumCircuit(n,
+                        name="...")</span> and return <span class="dsl-help-code">U.to_gate()</span>.</li>
+                    <li><strong>Gates Containing <span class="dsl-help-code">M()</span>:</strong> Because Qiskit does
+                      not allow measurements inside a unitary Gate, any generic gate that calls <span
+                        class="dsl-help-code">M(...)</span> (directly or through another custom gate) automatically
+                      switches to <span class="dsl-help-code">U = QuantumCircuit(n, n, name="...")</span>, appends
+                      qubits and classical bits, and returns <span class="dsl-help-code">U.to_instruction()</span>.</li>
+                  </ul>
+                </div>
+
+                <div class="floating-help-card">
+                  <h4><i class="fas fa-project-diagram"></i> Automatic Dependency Resolution (Backend)</h4>
+                  <p>When you click <strong>Code</strong> in the main Circuit Editor, the backend loads every gate
+                    definition from the database, walks all nested calls (e.g., <span
+                      class="dsl-help-code">getMyAlg</span> &rarr; <span class="dsl-help-code">getCustomGate</span>
+                    &rarr; <span class="dsl-help-code">getH</span>, <span class="dsl-help-code">getM</span>), emits
+                    each helper function once in topological order, and generates the final executable circuit call
+                    <span class="dsl-help-code">circuit.append(getMyAlg(...), [...])</span> (with classical bits when
+                    measuring).</p>
                 </div>
 
                 <div class="floating-help-card">
                   <h4><i class="fas fa-undo"></i> Regenerate from DSL</h4>
-                  <p>If you manually edited the Python code and wish to discard your manual edits and reset back to the
-                    pure
-                    DSL translation, click the <strong>Regenerate from DSL</strong> button.</p>
+                  <p>Click <strong>Regenerate from DSL</strong> anytime to discard manual Python edits and recompile
+                    directly from your DSL expression.</p>
                 </div>
               </div>
 
               <!-- Tab 5: Rules -->
               <div class="floating-help-section" *ngIf="dslHelpActiveTab === 'metadata'">
-                <h3><i class="fas fa-tag"></i> Gate Identification & Naming Rules</h3>
+                <h3><i class="fas fa-tag"></i> Naming, Storage &amp; Placement Rules</h3>
 
                 <div class="floating-help-card">
                   <h4><i class="fas fa-font"></i> Gate Name Rules</h4>
                   <ul>
-                    <li>Must start with a letter and contain only alphanumeric characters (no spaces, hyphens, or
-                      special
+                    <li>Must start with a letter and contain letters, digits, or underscores (no spaces or special
                       punctuation).</li>
-                    <li>This name is rendered directly on the circuit block cell (e.g. <span
-                        class="dsl-help-code">Diffuser</span>, <span class="dsl-help-code">Oracle</span>, <span
-                        class="dsl-help-code">MyGate</span>).</li>
-                    <li>In the generated Python code, the generator function is automatically named <span
-                        class="dsl-help-code">def get&#123;Name&#125;(n = ...):</span>.</li>
+                    <li>The name is displayed on the grid block and in the <strong>Generic Gates</strong> palette tab so
+                      you can call it inside other expressions (e.g. <span
+                        class="dsl-help-code">CustomGenericGate(n)</span> or <span
+                        class="dsl-help-code">CustomGenericGate()</span>).</li>
+                    <li>The generated Python function is automatically named <span
+                        class="dsl-help-code">def get&#123;Name&#125;(...)</span>.</li>
+                    <li><span class="dsl-help-code">n</span> is a <strong>reserved keyword</strong> for the number of
+                      qubits and cannot be used as a gate name or as a list variable (<span
+                        class="dsl-help-code">[n]</span>).</li>
+                    <li>A gate cannot call itself recursively; it is automatically hidden from the palette while editing
+                      itself.</li>
                   </ul>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-align-left"></i> Description Field</h4>
-                  <p>Provide a clear, helpful description of your quantum component. This description is displayed in
-                    hover
-                    tooltips on the grid palette and in the <strong>Manage Generic Gates</strong> table.</p>
+                  <h4><i class="fas fa-database"></i> Database Persistence &amp; Protection</h4>
+                  <ul>
+                    <li><strong>Basic gates</strong> (<span class="dsl-help-code">H</span>, <span
+                        class="dsl-help-code">X</span>, <span class="dsl-help-code">M</span>, etc.) are loaded from the
+                      database and protected against accidental deletion.</li>
+                    <li><strong>Generic gates</strong> you create are persisted in the database and can be edited,
+                      reused in new DSL expressions, or deleted from <strong>Manage Generic Gates</strong>.</li>
+                  </ul>
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-th"></i> Placing on the Grid</h4>
-                  <p>Once saved, click your generic gate from the palette, click any empty grid cell, and enter the
-                    desired
-                    number of qubits <span class="dsl-help-code">n</span> to instantiate it at full circuit scale!</p>
+                  <h4><i class="fas fa-th"></i> Placing on the Grid &amp; Temporal Gates</h4>
+                  <p>Select your saved gate from the main palette, click any empty cell, and configure <span
+                      class="dsl-help-code">n</span> (number of qubits) along with every other variable used in your
+                    gate's expression (such as target lists, loop counts, phase angles, control qubits, or measurement
+                    order). Optionally check <strong>Save as temporal gate</strong> to keep that configured instance
+                    handy during your current session.</p>
                 </div>
               </div>
 
@@ -1856,97 +1959,154 @@
           <input id="dslPlacementNameInput" type="text" [(ngModel)]="dslPlacementName" placeholder="Name on grid...">
         </div>
 
-        <div *ngIf="isPlacementQubitsGate" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="dslPlacementQubitsInput">Number of qubits (n):</label>
-          <div style="flex: 1; display: flex; flex-direction: column;">
-            <input id="dslPlacementQubitsInput" type="number" [min]="minPlacementQubits" max="16"
-              [(ngModel)]="dslPlacementQubits" (ngModelChange)="onPlacementParamsChange()">
-            <small *ngIf="minPlacementQubits > 1"
-              style="color: #666; font-size: 11px; margin-top: 3px; display: block;">
-              Minimum {{ minPlacementQubits }} qubits required for {{ selectedDslGenericType ||
-              selectedGenericGateForPlacement?.name }}.
-            </small>
-          </div>
-        </div>
+        <!-- Dynamic form generated directly from the gate's declared Python parameters -->
+        <ng-container *ngFor="let param of placementParamSpecs">
+          <ng-container [ngSwitch]="param.kind">
 
-        <!-- Parámetros específicos para Oracle o cualquier compuerta que use la variable objetivo [a] -->
-        <div *ngIf="isPlacementOracleGate" class="info-block"
-          style="width: 93%; margin-bottom: 12px; align-items: flex-start;">
-          <label for="dslPlacementValInput" style="min-width: 140px; margin-top: 6px;">Target marked value(s)
-            [a]:</label>
-          <div style="flex: 1; display: flex; flex-direction: column;">
-            <input id="dslPlacementValInput" type="text" [(ngModel)]="dslPlacementTargetsInput"
-              (ngModelChange)="onPlacementParamsChange()" placeholder="e.g. [2, 7] or [2] or 2, 7">
-            <small style="color: #666; font-size: 12px; margin-top: 4px; display: block;">
-              Search target(s) [a] = <strong>{{ dslPlacementTargetsDisplay }}</strong> ({{ dslPlacementTargetsCount }}
-              state(s))
-            </small>
-          </div>
-        </div>
+            <div *ngSwitchCase="'qubits'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'dslParam_' + param.name">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'dslParam_' + param.name" type="number" [min]="minPlacementQubits" max="16"
+                  [(ngModel)]="placementParamValues[param.name]" (ngModelChange)="onPlacementParamsChange()">
+                <small *ngIf="minPlacementQubits > 1"
+                  style="color: #666; font-size: 11px; margin-top: 3px; display: block;">
+                  Minimum {{ minPlacementQubits }} qubits required for {{ selectedDslGenericType ||
+                  selectedGenericGateForPlacement?.name }}.
+                </small>
+              </div>
+            </div>
 
-        <!-- Parámetros de iteraciones (k) para Grover o compuertas con repetición -->
-        <div *ngIf="isPlacementRepeatGate" class="info-block"
-          style="width: 93%; margin-bottom: 12px; align-items: flex-start;">
-          <label for="dslPlacementIterInput" style="min-width: 140px; margin-top: 6px;">Iterations (k):</label>
-          <div style="flex: 1; display: flex; flex-direction: column;">
-            <input id="dslPlacementIterInput" type="number" min="1" max="100" [(ngModel)]="dslPlacementIterations">
-            <small *ngIf="isPlacementGroverGate" style="color: #555; font-size: 12px; margin-top: 4px; display: block;">
-              Optimal Grover iterations for {{ dslPlacementQubits }} qubits & {{ dslPlacementTargetsCount }} target(s):
-              <a href="javascript:void(0)" (click)="applyOptimalIterations()"
-                style="color: #008b95; font-weight: bold; text-decoration: underline; cursor: pointer;"
-                title="Click to apply optimal iterations">
-                {{ optimalGroverIterations }} iteration(s) (click to apply)
-              </a>
-            </small>
-          </div>
-        </div>
+            <div *ngSwitchCase="'subqubits'" class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'dslParam_' + param.name" type="number" min="1" [max]="dslPlacementQubits"
+                  [(ngModel)]="placementParamValues[param.name]" (ngModelChange)="onPlacementParamsChange()"
+                  style="min-width: 0; width: 100%; box-sizing: border-box;">
+                <small style="color: #666; font-size: 11px; margin-top: 3px; display: block;">
+                  Sub-register size in 1..{{ dslPlacementQubits }} (within total n = {{ dslPlacementQubits }})
+                </small>
+              </div>
+            </div>
 
-        <!-- Parámetros específicos para MCP -->
-        <div *ngIf="isPlacementMcpGate" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="dslPlacementAlphaInput" style="min-width: 150px;">Phase (alpha):</label>
-          <input id="dslPlacementAlphaInput" type="text" [(ngModel)]="dslPlacementAlpha" placeholder="pi"
-            style="min-width: 0; flex: 1;">
-        </div>
+            <div *ngSwitchCase="'qubit_list'" class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'dslParam_' + param.name" type="text" [(ngModel)]="placementParamValues[param.name]"
+                  (ngModelChange)="onPlacementParamsChange()" placeholder="e.g. [0, 2]"
+                  style="min-width: 0; width: 100%; box-sizing: border-box;">
+                <small style="color: #666; font-size: 11px; margin-top: 3px; display: block;">
+                  Target wires = <strong>{{ getQubitListDisplayFor(param.name) }}</strong> (indices in 0..{{ dslPlacementQubits - 1 }})
+                </small>
+              </div>
+            </div>
 
-        <div *ngIf="isPlacementMcpGate" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="dslPlacementTargetInput" style="min-width: 150px;">Target qubit:</label>
-          <input id="dslPlacementTargetInput" type="number" min="0" [max]="dslPlacementQubits - 1"
-            [(ngModel)]="dslPlacementTarget" style="min-width: 0; flex: 1;">
-        </div>
+            <div *ngSwitchCase="'qubit_index'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'dslParam_' + param.name" type="number" min="0" [max]="dslPlacementQubits - 1"
+                [(ngModel)]="placementParamValues[param.name]" (ngModelChange)="onPlacementParamsChange()"
+                style="min-width: 0; flex: 1;">
+            </div>
 
-        <!-- Parámetros específicos para Measure -->
-        <div *ngIf="isPlacementMeasureGate" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="dslPlacementOrderSelect">Measurement order:</label>
-          <select id="dslPlacementOrderSelect" [(ngModel)]="dslPlacementOrder">
-            <option value="+">Direct (+) [0..n-1]</option>
-            <option value="-">Reverse (-) [n-1..0]</option>
-          </select>
-        </div>
+            <div *ngSwitchCase="'targets'" class="info-block"
+              style="width: 93%; margin-bottom: 12px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'dslParam_' + param.name" type="text" [(ngModel)]="placementParamValues[param.name]"
+                  (ngModelChange)="onPlacementParamsChange()" placeholder="e.g. [2, 7] or [2]">
+                <small style="color: #666; font-size: 12px; margin-top: 4px; display: block;">
+                  Target(s) [{{ param.name }}] = <strong>{{ getTargetsDisplayFor(param.name) }}</strong> ({{ getTargetsCountFor(param.name) }}
+                  state(s))
+                </small>
+              </div>
+            </div>
 
-        <!-- Parámetros específicos para Subcircuit 0 (valores marcados secundarios si no es Grover) -->
-        <div *ngIf="isPlacementSubValuesGate" class="info-block" style="width: 93%; margin-bottom: 10px;">
-          <label for="dslPlacementSubValsInput">Marked values:</label>
-          <input id="dslPlacementSubValsInput" type="text" [(ngModel)]="dslPlacementSubValues" placeholder="2, 7">
-        </div>
+            <div *ngSwitchCase="'iterations'" class="info-block"
+              style="width: 93%; margin-bottom: 12px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'dslParam_' + param.name" type="number" min="1" max="100"
+                  [(ngModel)]="placementParamValues[param.name]">
+                <small *ngIf="hasPlacementTargetsAndIterations" style="color: #555; font-size: 12px; margin-top: 4px; display: block;">
+                  Optimal iterations for {{ dslPlacementQubits }} qubits &amp; {{ placementTargetsCount }} target(s):
+                  <a href="javascript:void(0)" (click)="applyOptimalIterationsFor(param.name)"
+                    style="color: #008b95; font-weight: bold; text-decoration: underline; cursor: pointer;"
+                    title="Click to apply optimal iterations">
+                    {{ optimalGroverIterations }} iteration(s) (click to apply)
+                  </a>
+                </small>
+              </div>
+            </div>
 
-        <!-- Info para Diffuser e InitialH -->
-        <div *ngIf="selectedDslGenericType === 'Diffuser'"
-          style="width: 93%; margin-bottom: 10px; font-size: 13px; color: #666;">
-          <em>Diffuser D({{ dslPlacementQubits }}): Applies h({{ dslPlacementQubits }}) · x({{ dslPlacementQubits }}) ·
-            mcp(pi) · x({{ dslPlacementQubits }}) · h({{ dslPlacementQubits }})</em>
-        </div>
+            <div *ngSwitchCase="'angle'" class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'dslParam_' + param.name" type="text"
+                  [(ngModel)]="placementParamValues[param.name]"
+                  (ngModelChange)="onPlacementParamsChange()"
+                  [placeholder]="(param.defaultValue || 'pi') + ' (e.g. pi or pi/2, pi/4)'"
+                  style="min-width: 0; width: 100%; box-sizing: border-box;">
+                <small *ngIf="getMultiValueInfo(placementParamValues[param.name]).isMulti"
+                  style="color: #00796b; font-size: 11px; margin-top: 3px; display: block;">
+                  Multiple values: <strong>{{ getMultiValueInfo(placementParamValues[param.name]).display }}</strong>
+                  ({{ getMultiValueInfo(placementParamValues[param.name]).values.length }} values)
+                </small>
+              </div>
+            </div>
 
-        <div *ngIf="selectedDslGenericType === 'InitialH'"
-          style="width: 93%; margin-bottom: 10px; font-size: 13px; color: #666;">
-          <em>InitialH h({{ dslPlacementQubits }}): Applies Hadamard gate H to all {{ dslPlacementQubits }} qubits.</em>
-        </div>
+            <div *ngSwitchCase="'controls'" class="info-block"
+              style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'dslParam_' + param.name" type="text" [(ngModel)]="placementParamValues[param.name]"
+                  (ngModelChange)="onPlacementParamsChange()" placeholder="e.g. [0] or [0, 1]"
+                  style="min-width: 0; width: 100%; box-sizing: border-box;">
+                <small style="color: #666; font-size: 11px; margin-top: 3px; display: block;">
+                  Active controls = <strong>{{ getControlsDisplayFor(param.name) }}</strong> (indices in 0..{{ dslPlacementQubits - 1 }}, distinct from controlled qubit)
+                </small>
+              </div>
+            </div>
 
-        <!-- Info for custom generic gates -->
-        <div
-          *ngIf="selectedDslGenericType !== 'Oracle' && selectedDslGenericType !== 'Diffuser' && selectedDslGenericType !== 'InitialH' && selectedDslGenericType !== 'MCP' && selectedDslGenericType !== 'Measure' && selectedDslGenericType !== '0' && selectedDslGenericType !== 'Sub_0'"
-          style="width: 93%; margin-bottom: 10px; font-size: 13px; color: #666;">
+            <div *ngSwitchCase="'controlled'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
+              <input [id]="'dslParam_' + param.name" type="number" min="0" [max]="dslPlacementQubits - 1"
+                [(ngModel)]="placementParamValues[param.name]" (ngModelChange)="onPlacementParamsChange()" style="min-width: 0; flex: 1;">
+            </div>
+
+            <div *ngSwitchCase="'order'" class="info-block" style="width: 93%; margin-bottom: 10px;">
+              <label [attr.for]="'dslParam_' + param.name">{{ param.label }}:</label>
+              <select [id]="'dslParam_' + param.name" [(ngModel)]="placementParamValues[param.name]">
+                <option value="+">Direct (+) [0..n-1]</option>
+                <option value="-">Reverse (-) [n-1..0]</option>
+              </select>
+            </div>
+
+            <div *ngSwitchDefault class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <div style="flex: 1; display: flex; flex-direction: column;">
+                <input [id]="'dslParam_' + param.name" type="text"
+                  [(ngModel)]="placementParamValues[param.name]"
+                  (ngModelChange)="onPlacementParamsChange()"
+                  [placeholder]="(param.defaultValue || param.name) + ' (single or comma-separated, e.g. 4, 2)'"
+                  style="min-width: 0; width: 100%; box-sizing: border-box;">
+                <small *ngIf="getMultiValueInfo(placementParamValues[param.name]).isMulti"
+                  style="color: #00796b; font-size: 11px; margin-top: 3px; display: block;">
+                  Multiple values: <strong>{{ getMultiValueInfo(placementParamValues[param.name]).display }}</strong>
+                  ({{ getMultiValueInfo(placementParamValues[param.name]).values.length }} values)
+                </small>
+              </div>
+            </div>
+
+          </ng-container>
+        </ng-container>
+
+        <!-- Dynamic gate summary -->
+        <div style="width: 93%; margin-bottom: 10px; font-size: 13px; color: #666;">
           <em>Generic gate: <strong>{{ dslPlacementName || selectedDslGenericType }}</strong> configured for <strong>{{
-              dslPlacementQubits }}</strong> qubits.</em>
+              dslPlacementQubits }}</strong> qubit(s).</em>
+          <div *ngIf="selectedGenericGateForPlacement?.dslExpression"
+            style="margin-top: 4px; color: #455a64; font-family: monospace; font-size: 12px;">
+            {{ selectedGenericGateForPlacement?.dslExpression }}
+          </div>
           <div *ngIf="selectedGenericGateForPlacement?.description"
             style="margin-top: 4px; color: #008b95; font-size: 12px;">
             {{ selectedGenericGateForPlacement?.description }}

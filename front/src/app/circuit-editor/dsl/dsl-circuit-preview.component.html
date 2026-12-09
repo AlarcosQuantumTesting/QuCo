@@ -1,0 +1,279 @@
+<div class="dsl-circuit-preview-card">
+  <div class="dsl-circuit-preview-header">
+    <button type="button" class="dsl-circuit-preview-toggle" (click)="toggleExpanded()">
+      <i class="fas" [ngClass]="isExpanded ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
+      <i class="fas fa-project-diagram dsl-preview-icon"></i>
+      <span>Live Circuit Preview</span>
+      <span *ngIf="hasTransientError" class="dsl-preview-status-pill warn">Updating…</span>
+      <span *ngIf="!hasTransientError && !model.isEmpty" class="dsl-preview-status-pill ok">
+        {{ model.columns }} {{ model.columns === 1 ? 'step' : 'steps' }}
+      </span>
+    </button>
+
+    <div class="dsl-circuit-preview-controls" *ngIf="isExpanded">
+      <div class="dsl-preview-params" *ngIf="!model.isEmpty && model.paramSummary.length > 0">
+        <span *ngFor="let chip of model.paramSummary" class="dsl-param-chip">{{ chip }}</span>
+      </div>
+
+      <div class="dsl-zoom-group" title="Zoom circuit preview">
+        <button type="button" class="dsl-zoom-btn" (click)="zoomOut()" [disabled]="zoomLevel <= MIN_ZOOM"
+          title="Zoom out (-)" aria-label="Zoom out">
+          <i class="fas fa-minus"></i>
+        </button>
+        <button type="button" class="dsl-zoom-reset" (click)="resetZoom()"
+          title="Reset zoom to 100%">
+          {{ zoomPercent }}%
+        </button>
+        <button type="button" class="dsl-zoom-btn" (click)="zoomIn()" [disabled]="zoomLevel >= MAX_ZOOM"
+          title="Zoom in (+)" aria-label="Zoom in">
+          <i class="fas fa-plus"></i>
+        </button>
+      </div>
+
+      <div class="dsl-qubit-stepper" title="Sample number of qubits for preview">
+        <span class="dsl-qubit-stepper-label">Preview n:</span>
+        <button *ngFor="let q of qubitOptions" type="button" class="dsl-qubit-pill"
+          [class.active]="previewQubits === q" (click)="setPreviewQubits(q)">
+          {{ q }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div *ngIf="isExpanded" class="dsl-circuit-preview-body" [class.dimmed]="hasTransientError">
+    <div *ngIf="model.isEmpty" class="dsl-circuit-empty">
+      <i class="fas fa-wave-square"></i>
+      <span>Build a DSL expression or Python function above to see the live circuit preview here.</span>
+    </div>
+
+    <div *ngIf="!model.isEmpty" #svgScrollContainer class="dsl-svg-scroll">
+      <svg class="quirk-circuit-svg"
+        [attr.width]="scaledSvgWidth"
+        [attr.height]="scaledSvgHeight"
+        [style.width.px]="scaledSvgWidth"
+        [style.height.px]="scaledSvgHeight"
+        [attr.viewBox]="'0 0 ' + svgWidth + ' ' + svgHeight" role="img"
+        aria-label="Live quantum circuit preview">
+
+        <!-- 1. Repetition loop enclosures (background frames) -->
+        <g *ngFor="let loop of model.loops; trackBy: trackById" class="quirk-loop-group">
+          <rect class="quirk-loop-frame"
+            [attr.x]="loopBoxX(loop)"
+            [attr.y]="loopBoxY(loop)"
+            [attr.width]="loopBoxWidth(loop)"
+            [attr.height]="loopBoxHeight(loop)"
+            rx="8" ry="8"></rect>
+          <rect class="quirk-loop-badge-bg"
+            [attr.x]="loopBoxX(loop) + loopBoxWidth(loop) / 2 - loopBadgeWidth(loop) / 2"
+            [attr.y]="loopBoxY(loop) - 9"
+            [attr.width]="loopBadgeWidth(loop)"
+            height="18" rx="9" ry="9"></rect>
+          <text class="quirk-loop-badge-text"
+            [attr.x]="loopBoxX(loop) + loopBoxWidth(loop) / 2"
+            [attr.y]="loopBoxY(loop) + 3.5"
+            text-anchor="middle">{{ loop.countLabel }}</text>
+        </g>
+
+        <!-- 2. Horizontal qubit wires (quantum single line + classical double line after measurement) -->
+        <g *ngFor="let w of wireIndices; trackBy: trackByValue" class="quirk-wire-group">
+          <text class="quirk-qubit-idx" x="14" [attr.y]="wireY(w) + 4">q{{ w }}</text>
+          <text class="quirk-ket-label" x="35" [attr.y]="wireY(w) + 4">|0⟩</text>
+
+          <!-- Quantum wire segment -->
+          <line class="quirk-wire-quantum"
+            [attr.x1]="LEFT_PAD"
+            [attr.y1]="wireY(w)"
+            [attr.x2]="isMeasuredWire(w) ? measureStartX(w) : (svgWidth - RIGHT_PAD)"
+            [attr.y2]="wireY(w)"></line>
+
+          <!-- Classical double wire segment after measurement -->
+          <ng-container *ngIf="isMeasuredWire(w)">
+            <line class="quirk-wire-classical"
+              [attr.x1]="measureStartX(w)"
+              [attr.y1]="wireY(w) - 2.2"
+              [attr.x2]="svgWidth - RIGHT_PAD"
+              [attr.y2]="wireY(w) - 2.2"></line>
+            <line class="quirk-wire-classical"
+              [attr.x1]="measureStartX(w)"
+              [attr.y1]="wireY(w) + 2.2"
+              [attr.x2]="svgWidth - RIGHT_PAD"
+              [attr.y2]="wireY(w) + 2.2"></line>
+          </ng-container>
+        </g>
+
+        <!-- 3. Operations -->
+        <g *ngFor="let op of model.ops; trackBy: trackById" class="quirk-op-group">
+          <title>{{ op.tooltip }}</title>
+
+          <!-- 3a. Single-qubit gate tiles (Quirk-style square boxes on each active wire) -->
+          <ng-container *ngIf="op.kind === 'single'">
+            <g *ngFor="let w of op.wires">
+              <rect class="quirk-tile" [ngClass]="'tone-' + op.tone"
+                [attr.x]="colCenterX(op.col) - singleTileWidth(op) / 2"
+                [attr.y]="wireY(w) - TILE_SIZE / 2"
+                [attr.width]="singleTileWidth(op)"
+                [attr.height]="TILE_SIZE"
+                rx="6" ry="6"></rect>
+              <text class="quirk-tile-label" [ngClass]="'tone-text-' + op.tone"
+                [attr.x]="colCenterX(op.col)"
+                [attr.y]="op.subtitle ? (wireY(w) - 1) : (wireY(w) + 4.5)"
+                text-anchor="middle">{{ truncateLabel(op.label, 6) }}</text>
+              <text *ngIf="op.subtitle" class="quirk-tile-sub"
+                [attr.x]="colCenterX(op.col)"
+                [attr.y]="wireY(w) + 11.5"
+                text-anchor="middle">{{ truncateLabel(op.subtitle, 6) }}</text>
+            </g>
+          </ng-container>
+
+          <!-- 3b. Measurement meter tiles (Quirk-style gauge arc + needle) -->
+          <ng-container *ngIf="op.kind === 'measure'">
+            <g *ngFor="let w of op.wires">
+              <rect class="quirk-tile tone-measure"
+                [attr.x]="colCenterX(op.col) - TILE_SIZE / 2"
+                [attr.y]="wireY(w) - TILE_SIZE / 2"
+                [attr.width]="TILE_SIZE"
+                [attr.height]="TILE_SIZE"
+                rx="6" ry="6"></rect>
+              <!-- Meter semicircle arc -->
+              <path class="quirk-meter-arc"
+                [attr.d]="'M ' + (colCenterX(op.col) - 10) + ' ' + (wireY(w) + 6) + ' A 10 10 0 0 1 ' + (colCenterX(op.col) + 10) + ' ' + (wireY(w) + 6)"></path>
+              <!-- Meter needle -->
+              <line class="quirk-meter-needle"
+                [attr.x1]="colCenterX(op.col)"
+                [attr.y1]="wireY(w) + 6"
+                [attr.x2]="colCenterX(op.col) + 8"
+                [attr.y2]="wireY(w) - 7"></line>
+              <circle class="quirk-meter-pivot"
+                [attr.cx]="colCenterX(op.col)"
+                [attr.cy]="wireY(w) + 6"
+                r="2"></circle>
+              <text *ngIf="op.subtitle" class="quirk-meter-sub"
+                [attr.x]="colCenterX(op.col) - 9"
+                [attr.y]="wireY(w) - 6">↓</text>
+            </g>
+          </ng-container>
+
+          <!-- 3c. Controlled & Multi-Controlled gates (CX, CCX, CZ, MCP, CUZ) -->
+          <ng-container *ngIf="op.kind === 'controlled'">
+            <!-- Vertical control bus -->
+            <line class="quirk-ctrl-line"
+              [attr.x1]="colCenterX(op.col)"
+              [attr.y1]="wireY(minWire(op.wires))"
+              [attr.x2]="colCenterX(op.col)"
+              [attr.y2]="wireY(maxWire(op.wires))"></line>
+
+            <!-- Control dots ● -->
+            <circle *ngFor="let cw of (op.controls || [])" class="quirk-ctrl-dot"
+              [attr.cx]="colCenterX(op.col)"
+              [attr.cy]="wireY(cw)"
+              r="5.5"></circle>
+
+            <!-- Target marker(s) -->
+            <ng-container *ngFor="let tw of (op.targetWires || [])">
+              <!-- CNOT / Toffoli ⊕ target -->
+              <g *ngIf="op.targetStyle === 'x'">
+                <circle class="quirk-cnot-circle"
+                  [attr.cx]="colCenterX(op.col)"
+                  [attr.cy]="wireY(tw)"
+                  r="13"></circle>
+                <line class="quirk-cnot-cross"
+                  [attr.x1]="colCenterX(op.col) - 8"
+                  [attr.y1]="wireY(tw)"
+                  [attr.x2]="colCenterX(op.col) + 8"
+                  [attr.y2]="wireY(tw)"></line>
+                <line class="quirk-cnot-cross"
+                  [attr.x1]="colCenterX(op.col)"
+                  [attr.y1]="wireY(tw) - 8"
+                  [attr.x2]="colCenterX(op.col)"
+                  [attr.y2]="wireY(tw) + 8"></line>
+              </g>
+
+              <!-- CZ dot target -->
+              <circle *ngIf="op.targetStyle === 'z'" class="quirk-ctrl-dot"
+                [attr.cx]="colCenterX(op.col)"
+                [attr.cy]="wireY(tw)"
+                r="5.5"></circle>
+
+              <!-- Phase / Box target (MCP, CUZ, CY, CH) -->
+              <g *ngIf="op.targetStyle === 'phase' || op.targetStyle === 'box'">
+                <rect class="quirk-tile tone-control"
+                  [attr.x]="colCenterX(op.col) - phaseBoxWidth(op.label) / 2"
+                  [attr.y]="wireY(tw) - 15"
+                  [attr.width]="phaseBoxWidth(op.label)"
+                  height="30" rx="6" ry="6"></rect>
+                <text class="quirk-tile-label tone-text-control"
+                  [attr.x]="colCenterX(op.col)"
+                  [attr.y]="wireY(tw) + 4"
+                  text-anchor="middle">{{ truncateLabel(op.label, 8) }}</text>
+              </g>
+            </ng-container>
+          </ng-container>
+
+          <!-- 3d. SWAP / CSWAP gates -->
+          <ng-container *ngIf="op.kind === 'swap'">
+            <line class="quirk-ctrl-line"
+              [attr.x1]="colCenterX(op.col)"
+              [attr.y1]="wireY(minWire(op.wires))"
+              [attr.x2]="colCenterX(op.col)"
+              [attr.y2]="wireY(maxWire(op.wires))"></line>
+            <circle *ngFor="let cw of (op.controls || [])" class="quirk-ctrl-dot"
+              [attr.cx]="colCenterX(op.col)"
+              [attr.cy]="wireY(cw)"
+              r="5.5"></circle>
+            <g *ngFor="let sw of (op.targetWires || [])">
+              <line class="quirk-swap-x"
+                [attr.x1]="colCenterX(op.col) - 7" [attr.y1]="wireY(sw) - 7"
+                [attr.x2]="colCenterX(op.col) + 7" [attr.y2]="wireY(sw) + 7"></line>
+              <line class="quirk-swap-x"
+                [attr.x1]="colCenterX(op.col) - 7" [attr.y1]="wireY(sw) + 7"
+                [attr.x2]="colCenterX(op.col) + 7" [attr.y2]="wireY(sw) - 7"></line>
+            </g>
+          </ng-container>
+
+          <!-- 3e. Multi-qubit composite / generic block gate -->
+          <ng-container *ngIf="op.kind === 'block'">
+            <!-- Contiguous spanning block -->
+            <g *ngIf="isContiguousWires(op.wires)">
+              <rect class="quirk-block-rect"
+                [attr.x]="colCenterX(op.col) - blockWidth(op) / 2"
+                [attr.y]="wireY(minWire(op.wires)) - 18"
+                [attr.width]="blockWidth(op)"
+                [attr.height]="(wireY(maxWire(op.wires)) - wireY(minWire(op.wires))) + 36"
+                rx="7" ry="7"></rect>
+              <text class="quirk-block-label"
+                [attr.x]="colCenterX(op.col)"
+                [attr.y]="(wireY(minWire(op.wires)) + wireY(maxWire(op.wires))) / 2 + (op.subtitle ? -2 : 4.5)"
+                text-anchor="middle">{{ truncateLabel(op.label, 12) }}</text>
+              <text *ngIf="op.subtitle" class="quirk-block-sub"
+                [attr.x]="colCenterX(op.col)"
+                [attr.y]="(wireY(minWire(op.wires)) + wireY(maxWire(op.wires))) / 2 + 13"
+                text-anchor="middle">{{ truncateLabel(op.subtitle, 12) }}</text>
+            </g>
+
+            <!-- Non-contiguous multi-qubit target (e.g. Oracle(2, [a]) @ [0, 2]) -->
+            <g *ngIf="!isContiguousWires(op.wires)">
+              <line class="quirk-block-bus"
+                [attr.x1]="colCenterX(op.col)"
+                [attr.y1]="wireY(minWire(op.wires))"
+                [attr.x2]="colCenterX(op.col)"
+                [attr.y2]="wireY(maxWire(op.wires))"></line>
+              <g *ngFor="let run of getWireRuns(op.wires); let idx = index">
+                <rect class="quirk-block-rect"
+                  [attr.x]="colCenterX(op.col) - blockWidth(op) / 2"
+                  [attr.y]="wireY(run.start) - 16"
+                  [attr.width]="blockWidth(op)"
+                  [attr.height]="(wireY(run.end) - wireY(run.start)) + 32"
+                  rx="6" ry="6"></rect>
+                <text class="quirk-block-label"
+                  [attr.x]="colCenterX(op.col)"
+                  [attr.y]="(wireY(run.start) + wireY(run.end)) / 2 + 4"
+                  text-anchor="middle">{{ idx === 0 ? truncateLabel(op.label, 10) : '⋮' }}</text>
+              </g>
+            </g>
+          </ng-container>
+
+        </g>
+      </svg>
+    </div>
+  </div>
+</div>

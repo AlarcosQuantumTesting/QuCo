@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -26,8 +27,22 @@ import edu.uclm.tp3.dao.QiskitCodeDao;
 import edu.uclm.tp3.dao.QubitsConfigurationDao;
 import edu.uclm.tp3.dao.TemplateDao;
 
+/**
+ * Backend service responsible for generating executable Qiskit Python code for
+ * circuits built in the Circuit Editor. Loads templates, qubit layouts, and all
+ * basic/generic/custom gate definitions directly from the database (QiskitCodeDao),
+ * resolves transitive function dependencies in topological order, and sanitizes
+ * all emitted Python definitions.
+ */
 @Service
 public class CircuitEditorService {
+
+    private static final Pattern DEF_HEADER_PATTERN = Pattern.compile("(?m)^\\s*def\\s+([^\\(\\r\\n]+?)\\s*\\(");
+    private static final Pattern DEF_FULL_PATTERN = Pattern.compile("(?m)^(def\\s+)([^\\(\\r\\n]+?)(\\s*\\()([^)]*)(\\)\\s*:)");
+    private static final Pattern DEF_PARAMS_PATTERN = Pattern.compile("def\\s+[^\\(\\r\\n]+?\\s*\\(([^)]*)\\)");
+    private static final Pattern LOCAL_CIRCUIT_PATTERN = Pattern.compile("(?m)^[ \\t]*([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*QuantumCircuit\\s*\\(");
+    private static final Pattern CALL_FN_PATTERN = Pattern.compile("(?<!\\.)\\b([A-Za-z_][A-Za-z0-9_]*)\\s*\\(");
+    private static final Pattern GET_CALL_WITH_ARGS_PATTERN = Pattern.compile("(?<!def\\s)\\b(get[A-Za-z0-9_]+)\\s*\\(([^()]*)\\)");
 
     @Autowired
     private TemplateDao templateDao;
@@ -37,6 +52,24 @@ public class CircuitEditorService {
 
     @Autowired
     private QiskitCodeDao qiskitCodeDao;
+
+    private static final class OpItem {
+        final int column;
+        int minQubit;
+        final String name;
+        final List<Integer> qubits;
+        Map<String, Object> dslParams;
+        boolean generic;
+
+        OpItem(int col, int minQ, String name, List<Integer> qubits, Map<String, Object> dslParams, boolean generic) {
+            this.column = col;
+            this.minQubit = minQ;
+            this.name = name;
+            this.qubits = qubits;
+            this.dslParams = dslParams;
+            this.generic = generic;
+        }
+    }
 
     public Map<String, Object> generateCode(CircuitEditorPayload payload) throws Exception {
         Optional<CodeTemplate> optTemplateCode = this.templateDao.findById(payload.getTemplateName());
@@ -48,12 +81,13 @@ public class CircuitEditorService {
         EdCircuit circuit = payload.getCircuit();
         List<CircuitGate> gateRegistry = payload.getGateRegistry();
 
+        // 1. Determine active qubit count
         int maxQubitIndex = -1;
         if (gateRegistry != null) {
             for (CircuitGate registration : gateRegistry) {
                 if (registration.getQubits() != null) {
                     for (Integer q : registration.getQubits()) {
-                        if (q > maxQubitIndex) {
+                        if (q != null && q > maxQubitIndex) {
                             maxQubitIndex = q;
                         }
                     }
@@ -65,7 +99,9 @@ public class CircuitEditorService {
                 EdQubit qubit = circuit.getQubits().get(i);
                 if (qubit.getGates() != null) {
                     for (EdGate gate : qubit.getGates()) {
-                        if (gate != null && gate.getName() != null && !gate.getName().equals("I") && !gate.getName().equals("0")) {
+                        if (gate != null && gate.getName() != null
+                                && !"I".equals(gate.getName())
+                                && (gate.getParentQubit() == null || !"0".equals(gate.getName()))) {
                             if (i > maxQubitIndex) {
                                 maxQubitIndex = i;
                             }
@@ -74,78 +110,194 @@ public class CircuitEditorService {
                 }
             }
         }
-        
+
         int usedQubitsCount = (maxQubitIndex >= 0)
-            ? (maxQubitIndex + 1)
-            : ((circuit != null && circuit.getQubits() != null && !circuit.getQubits().isEmpty())
-                ? Math.min(circuit.getQubits().size(), 4)
-                : 4);
+                ? (maxQubitIndex + 1)
+                : ((circuit != null && circuit.getQubits() != null && !circuit.getQubits().isEmpty())
+                        ? Math.min(circuit.getQubits().size(), 4)
+                        : 4);
 
-        Map<String, String> usedGatesMapping = new LinkedHashMap<>();
+        // 2. Collect and consolidate operations ordered by (column, minQubit)
+        List<OpItem> operations = collectOperations(circuit, gateRegistry);
 
-        if (circuit != null && circuit.getQubits() != null) {
-            for (EdQubit qubit : circuit.getQubits()) {
-                if (qubit.getGates() != null) {
-                    for (EdGate gate : qubit.getGates()) {
-                        String gateName = gate.getName();
-                        if (gateName != null && !gateName.equals("I") && !gateName.equals("M") && !gateName.equalsIgnoreCase("Measure") && !gateName.equals("H") && !gateName.equals("X")) {
-                            if (gate.getParentQubit() != null && "0".equals(gateName)) {
-                                continue;
-                            }
-                            if (!usedGatesMapping.containsKey(gateName)) {
-                                if (payload.getGateCodes() != null && payload.getGateCodes().containsKey(gateName)) {
-                                    usedGatesMapping.put(gateName, payload.getGateCodes().get(gateName));
-                                } else {
-                                    Optional<QiskitCode> optQiskitCode = this.qiskitCodeDao.findById(gateName);
-                                    if (optQiskitCode.isPresent()) {
-                                        usedGatesMapping.put(gateName, optQiskitCode.get().getCode());
-                                    } else {
-                                        usedGatesMapping.put(gateName, null);
-                                    }
-                                }
-                            }
-                        }
-                    }
+        // 3. Load gate definitions from DB (QiskitCodeDao); payload.gateCodes only used for unsaved temporal gates
+        List<QiskitCode> allDbGates = this.qiskitCodeDao.findAll();
+        Map<String, String> temporalGateCodes = payload.getGateCodes() != null ? payload.getGateCodes() : Map.of();
+        Map<String, String> adaptedGateCodesByName = new LinkedHashMap<>();
+        Map<String, String> rawGateCodesByName = new LinkedHashMap<>();
+        Map<String, String> gateToFunctionMap = new HashMap<>();
+        Map<String, String> rootDefs = new LinkedHashMap<>();
+        List<String> errorLines = new ArrayList<>();
+
+        for (OpItem op : operations) {
+            String gateName = op.name;
+            if (gateName == null || "I".equals(gateName)) {
+                continue;
+            }
+            if (!op.generic && ("H".equals(gateName) || "X".equals(gateName) || "M".equals(gateName) || "Measure".equalsIgnoreCase(gateName))) {
+                continue;
+            }
+            if (adaptedGateCodesByName.containsKey(gateName)) {
+                continue;
+            }
+
+            String dslType = extractDslType(op, gateName);
+            String rawCode = lookupGateCode(gateName, dslType, allDbGates, temporalGateCodes);
+
+            if (rawCode != null && !rawCode.trim().isEmpty()) {
+                int opQubits = (op.qubits != null && !op.qubits.isEmpty()) ? op.qubits.size() : usedQubitsCount;
+                String adaptedCode = adaptGateCode(rawCode, dslType, opQubits, gateName, op.dslParams);
+                String funcName = extractFunctionName(adaptedCode);
+                if (funcName == null) {
+                    funcName = toSafeFunctionName(gateName);
+                }
+
+                rawGateCodesByName.put(gateName, rawCode);
+                adaptedGateCodesByName.put(gateName, adaptedCode);
+                gateToFunctionMap.put(gateName, funcName);
+                rootDefs.putIfAbsent(funcName, adaptedCode);
+            } else if (!"M".equals(gateName) && !"Measure".equalsIgnoreCase(gateName)) {
+                adaptedGateCodesByName.put(gateName, null);
+                errorLines.add("# Error loading gate " + gateName + "\n\n");
+            }
+        }
+
+        // 4. Resolve transitive dependencies from DB (+ temporal codes) in topological post-order
+        Map<String, String> orderedDefs = resolveTransitiveDependencies(rootDefs, allDbGates, temporalGateCodes);
+
+        for (Map.Entry<String, String> entry : gateToFunctionMap.entrySet()) {
+            String sanitized = orderedDefs.get(entry.getValue());
+            if (sanitized != null) {
+                adaptedGateCodesByName.put(entry.getKey(), sanitized);
+            }
+        }
+
+        StringBuilder initialize = new StringBuilder();
+        for (String defCode : orderedDefs.values()) {
+            initialize.append(defCode).append("\n\n\n");
+        }
+        for (String errLine : errorLines) {
+            initialize.append(errLine);
+        }
+
+        // 5. Generate #CALCULUS# and #MEASURES#
+        StringBuilder calculus = new StringBuilder();
+        StringBuilder measures = new StringBuilder();
+        boolean hasExplicitMeasures = false;
+
+        for (OpItem op : operations) {
+            String gateName = op.name;
+            if (gateName == null || "I".equals(gateName)) {
+                continue;
+            }
+
+            if (("M".equals(gateName) || "Measure".equalsIgnoreCase(gateName))
+                    && (!op.generic || adaptedGateCodesByName.get(gateName) == null)) {
+                hasExplicitMeasures = true;
+                String order = (op.dslParams != null && op.dslParams.get("order") != null)
+                        ? op.dslParams.get("order").toString()
+                        : "-";
+                for (Integer q : op.qubits) {
+                    int targetBit = "+".equals(order) ? q : (usedQubitsCount - q - 1);
+                    calculus.append("circuit.measure(").append(q).append(", ").append(targetBit).append(")\n");
+                    measures.append("circuit.measure(").append(q).append(", ").append(targetBit).append(")\n");
+                }
+            } else if (!op.generic && "H".equals(gateName)) {
+                for (Integer q : op.qubits) {
+                    calculus.append("circuit.h(").append(q).append(")\n");
+                }
+            } else if (!op.generic && "X".equals(gateName)) {
+                for (Integer q : op.qubits) {
+                    calculus.append("circuit.x(").append(q).append(")\n");
+                }
+            } else {
+                List<String> qStrs = new ArrayList<>();
+                for (Integer q : op.qubits) {
+                    qStrs.add(q.toString());
+                }
+                String qubitsList = String.join(", ", qStrs);
+
+                String funcName = findFunctionName(gateToFunctionMap, gateName);
+                String gCode = adaptedGateCodesByName.get(gateName);
+                String rawGCode = rawGateCodesByName.getOrDefault(gateName, gCode);
+                CallEmissionSpec callSpec = buildCallEmissionSpec(gCode, rawGCode, op);
+
+                boolean isInstructionWithMeasures = gCode != null
+                        && (gCode.contains(".to_instruction(") || gCode.contains(".measure("));
+                StringBuilder indent = new StringBuilder();
+                for (Map.Entry<String, String> loopEntry : callSpec.scalarListLoops) {
+                    calculus.append(indent)
+                            .append("for _")
+                            .append(loopEntry.getKey())
+                            .append(" in ")
+                            .append(loopEntry.getValue())
+                            .append(":\n");
+                    indent.append("\t");
+                }
+                if (isInstructionWithMeasures) {
+                    hasExplicitMeasures = true;
+                    calculus.append(indent)
+                            .append("circuit.append(")
+                            .append(funcName)
+                            .append("(")
+                            .append(callSpec.callArgs)
+                            .append("), [")
+                            .append(qubitsList)
+                            .append("], [")
+                            .append(qubitsList)
+                            .append("])\n");
+                } else {
+                    calculus.append(indent)
+                            .append("circuit.append(")
+                            .append(funcName)
+                            .append("(")
+                            .append(callSpec.callArgs)
+                            .append("), [")
+                            .append(qubitsList)
+                            .append("])\n");
                 }
             }
         }
 
-        if (gateRegistry != null) {
-            for (CircuitGate reg : gateRegistry) {
-                String gateName = reg.getName();
-                if (gateName != null && !gateName.equals("I") && !gateName.equals("M") && !gateName.equalsIgnoreCase("Measure") && !gateName.equals("H") && !gateName.equals("X")) {
-                    if (!usedGatesMapping.containsKey(gateName)) {
-                        if (payload.getGateCodes() != null && payload.getGateCodes().containsKey(gateName)) {
-                            usedGatesMapping.put(gateName, payload.getGateCodes().get(gateName));
-                        } else {
-                            Optional<QiskitCode> optQiskitCode = this.qiskitCodeDao.findById(gateName);
-                            if (optQiskitCode.isPresent()) {
-                                usedGatesMapping.put(gateName, optQiskitCode.get().getCode());
-                            } else {
-                                usedGatesMapping.put(gateName, null);
-                            }
-                        }
-                    }
+        // 6. Substitute template tokens
+        templateCode = replaceTokens(templateCode, "#QUBITS#", String.valueOf(usedQubitsCount));
+        templateCode = replaceTokens(templateCode, "#OUTPUT_QUBITS#", String.valueOf(usedQubitsCount));
+
+        if (payload.getQubitsConfigurationName() != null) {
+            Optional<QubitsConfiguration> optConfig = this.qubitsConfigurationDao.findById(payload.getQubitsConfigurationName());
+            if (optConfig.isPresent() && optConfig.get().getMatrix() != null) {
+                int[] matrix = optConfig.get().getMatrix();
+                List<String> layoutList = new ArrayList<>();
+                int sliceEnd = Math.min(usedQubitsCount, matrix.length);
+                for (int i = 0; i < sliceEnd; i++) {
+                    layoutList.add(String.valueOf(matrix[i]));
                 }
+                templateCode = replaceTokens(templateCode, "#QUBITS_LAYOUT#", String.join(", ", layoutList));
+            } else {
+                templateCode = replaceTokens(templateCode, ", initial_layout=[#QUBITS_LAYOUT#])", ")");
             }
+        } else {
+            templateCode = replaceTokens(templateCode, ", initial_layout=[#QUBITS_LAYOUT#])", ")");
         }
 
-        class OpItem {
-            int column;
-            int minQubit;
-            String name;
-            List<Integer> qubits;
-            Map<String, Object> dslParams;
+        templateCode = templateCode.replaceAll("(?m)^from\\s+math\\s+import\\s+pi\\s*$", "import math");
+        templateCode = replaceTokens(templateCode, "#INITIALIZE#", initialize.toString());
+        templateCode = replaceTokens(templateCode, "#CALCULUS#", calculus.toString());
+        templateCode = replaceTokens(templateCode, "#MEASURES#", measures.toString());
+        templateCode = replaceTokens(templateCode, "#SHOTS#", "1000");
 
-            OpItem(int col, int minQ, String n, List<Integer> qs, Map<String, Object> dslParams) {
-                this.column = col;
-                this.minQubit = minQ;
-                this.name = n;
-                this.qubits = qs;
-                this.dslParams = dslParams;
-            }
+        if (!hasExplicitMeasures) {
+            templateCode = templateCode.replaceAll(
+                    "'''\\s*\\r?\\n(?:#[^\\r\\n]*\\r?\\n)*\\s*for\\s+j\\s+in\\s+range\\(startQubit,\\s*qubits\\)\\s*:\\s*\\r?\\n\\s*circuit\\.measure\\(j,\\s*j\\)\\s*\\r?\\n'''",
+                    "for j in range(startQubit, qubits) :\n\tcircuit.measure(j, j)");
         }
 
+        Map<String, Object> result = new HashMap<>();
+        result.put("CODE", templateCode);
+        return result;
+    }
+
+    private List<OpItem> collectOperations(EdCircuit circuit, List<CircuitGate> gateRegistry) {
         List<OpItem> operations = new ArrayList<>();
         Set<String> processedTransactions = new HashSet<>();
 
@@ -160,9 +312,12 @@ public class CircuitEditorService {
             });
 
             for (CircuitGate reg : sortedRegistry) {
-                String tid = reg.getTransactionId() != null && !reg.getTransactionId().isEmpty()
+                String tid = (reg.getTransactionId() != null && !reg.getTransactionId().isEmpty())
                         ? reg.getTransactionId()
                         : (reg.getColumn() + "_" + reg.getParentQubit() + "_" + reg.getName());
+
+                EdGate gridGate = getGridGate(circuit, reg.getParentQubit(), reg.getColumn());
+                boolean isGeneric = isGenericPlacement(reg, gridGate);
 
                 if (!registryMap.containsKey(tid)) {
                     int minQ = reg.getParentQubit();
@@ -170,11 +325,17 @@ public class CircuitEditorService {
                         minQ = reg.getQubits().stream().min(Integer::compareTo).orElse(minQ);
                     }
                     List<Integer> initialQubits = reg.getQubits() != null ? new ArrayList<>(reg.getQubits()) : new ArrayList<>();
-                    registryMap.put(tid, new OpItem(reg.getColumn(), minQ, reg.getName(), initialQubits, reg.getDslParams()));
+                    Map<String, Object> params = reg.getDslParams() != null
+                            ? reg.getDslParams()
+                            : (gridGate != null ? gridGate.getDslParams() : null);
+                    registryMap.put(tid, new OpItem(reg.getColumn(), minQ, reg.getName(), initialQubits, params, isGeneric));
                 } else {
                     OpItem item = registryMap.get(tid);
                     if (reg.getDslParams() != null && item.dslParams == null) {
                         item.dslParams = reg.getDslParams();
+                    }
+                    if (isGeneric) {
+                        item.generic = true;
                     }
                     if (reg.getQubits() != null) {
                         for (Integer q : reg.getQubits()) {
@@ -192,6 +353,9 @@ public class CircuitEditorService {
                 processedTransactions.add(entry.getKey());
                 OpItem item = entry.getValue();
                 item.qubits.sort(Integer::compareTo);
+                if (item.qubits.size() > 1) {
+                    item.generic = true;
+                }
                 operations.add(item);
             }
         }
@@ -203,13 +367,17 @@ public class CircuitEditorService {
                     EdQubit qubit = circuit.getQubits().get(q);
                     if (qubit.getGates() != null && qubit.getGates().size() > col) {
                         EdGate gate = qubit.getGates().get(col);
-                        if (gate == null || gate.getName() == null || gate.getName().equals("I") || (gate.getParentQubit() != null && gate.getName().equals("0"))) {
+                        if (gate == null || gate.getName() == null || "I".equals(gate.getName())
+                                || (gate.getParentQubit() != null && "0".equals(gate.getName()))) {
                             continue;
                         }
-                        String tid = (gate.getTransactionId() != null && !gate.getTransactionId().isEmpty()) ? gate.getTransactionId() : null;
+                        String tid = (gate.getTransactionId() != null && !gate.getTransactionId().isEmpty())
+                                ? gate.getTransactionId()
+                                : null;
                         if (tid != null && processedTransactions.contains(tid)) {
                             continue;
                         }
+                        boolean isGeneric = isGenericGate(gate);
                         if (tid != null && circuitFallbackMap.containsKey(tid)) {
                             OpItem existing = circuitFallbackMap.get(tid);
                             if (!existing.qubits.contains(q)) existing.qubits.add(q);
@@ -220,6 +388,7 @@ public class CircuitEditorService {
                             }
                             existing.qubits.sort(Integer::compareTo);
                             if (gate.getDslParams() != null && existing.dslParams == null) existing.dslParams = gate.getDslParams();
+                            if (isGeneric || existing.qubits.size() > 1) existing.generic = true;
                         } else {
                             List<Integer> qs = new ArrayList<>();
                             qs.add(q);
@@ -227,7 +396,7 @@ public class CircuitEditorService {
                                 qs.addAll(gate.getTargetQubits());
                             }
                             qs.sort(Integer::compareTo);
-                            OpItem opItem = new OpItem(col, q, gate.getName(), qs, gate.getDslParams());
+                            OpItem opItem = new OpItem(col, q, gate.getName(), qs, gate.getDslParams(), isGeneric || qs.size() > 1);
                             if (tid != null) circuitFallbackMap.put(tid, opItem);
                             operations.add(opItem);
                         }
@@ -241,100 +410,244 @@ public class CircuitEditorService {
             return Integer.compare(a.minQubit, b.minQubit);
         });
 
-        StringBuilder initialize = new StringBuilder();
-        Map<String, String> gateToFunctionMap = new HashMap<>();
-        Map<String, String> topLevelDefs = new LinkedHashMap<>();
-        List<String> errorLines = new ArrayList<>();
+        return operations;
+    }
 
-        for (Map.Entry<String, String> entry : usedGatesMapping.entrySet()) {
-            String gateName = entry.getKey();
-            String gateCode = entry.getValue();
+    private EdGate getGridGate(EdCircuit circuit, int qubitIndex, int column) {
+        if (circuit == null || circuit.getQubits() == null || qubitIndex < 0 || qubitIndex >= circuit.getQubits().size()) {
+            return null;
+        }
+        EdQubit qubit = circuit.getQubits().get(qubitIndex);
+        if (qubit == null || qubit.getGates() == null || column < 0 || column >= qubit.getGates().size()) {
+            return null;
+        }
+        return qubit.getGates().get(column);
+    }
 
-            if (gateCode != null) {
-                OpItem matchingOp = null;
-                for (OpItem oi : operations) {
-                    if (oi.name != null && oi.name.equals(gateName)) {
-                        matchingOp = oi;
-                        break;
-                    }
+    private boolean isGenericPlacement(CircuitGate reg, EdGate gridGate) {
+        if (reg != null) {
+            if (Boolean.TRUE.equals(reg.getIsGeneric())) return true;
+            if (reg.getDslParams() != null && !reg.getDslParams().isEmpty()) return true;
+            if (reg.getQubits() != null && reg.getQubits().size() > 1) return true;
+        }
+        return isGenericGate(gridGate);
+    }
+
+    private boolean isGenericGate(EdGate gate) {
+        if (gate == null) return false;
+        if (Boolean.TRUE.equals(gate.getIsGeneric())) return true;
+        if (Boolean.TRUE.equals(gate.getIsBasicGate())) return true;
+        if (Boolean.TRUE.equals(gate.getIsDslGeneric())) return true;
+        if (gate.getDslParams() != null && !gate.getDslParams().isEmpty()) return true;
+        return gate.getTargetQubits() != null && !gate.getTargetQubits().isEmpty();
+    }
+
+    private String extractDslType(OpItem op, String fallbackName) {
+        if (op.dslParams != null && op.dslParams.get("type") != null) {
+            String t = op.dslParams.get("type").toString().trim();
+            if (!t.isEmpty()) return t;
+        }
+        return fallbackName;
+    }
+
+    private String lookupGateCode(
+            String gateName,
+            String dslType,
+            List<QiskitCode> allDbGates,
+            Map<String, String> temporalGateCodes) {
+
+        // 1. Primary source of truth: Database (QiskitCodeDao) by exact gate name
+        Optional<QiskitCode> optByName = this.qiskitCodeDao.findById(gateName);
+        if (optByName.isPresent() && optByName.get().getCode() != null && !optByName.get().getCode().trim().isEmpty()) {
+            return optByName.get().getCode().trim();
+        }
+        // 2. Unsaved temporal gate code (localStorage) if not present in DB under this name
+        if (temporalGateCodes != null && temporalGateCodes.containsKey(gateName)) {
+            String code = temporalGateCodes.get(gateName);
+            if (code != null && !code.trim().isEmpty()) {
+                return code.trim();
+            }
+        }
+        // 3. Database fallback by dslType or case-insensitive name
+        if (dslType != null && !dslType.equals(gateName)) {
+            Optional<QiskitCode> optByType = this.qiskitCodeDao.findById(dslType);
+            if (optByType.isPresent() && optByType.get().getCode() != null && !optByType.get().getCode().trim().isEmpty()) {
+                return optByType.get().getCode().trim();
+            }
+        }
+        if (allDbGates != null) {
+            for (QiskitCode qc : allDbGates) {
+                if (qc == null || qc.getName() == null || qc.getCode() == null || qc.getCode().trim().isEmpty()) continue;
+                if (qc.getName().equalsIgnoreCase(gateName)
+                        || (dslType != null && qc.getName().equalsIgnoreCase(dslType))) {
+                    return qc.getCode().trim();
                 }
+            }
+        }
+        return null;
+    }
 
-                String adaptedCode = gateCode.trim();
-                int opQubits = (matchingOp != null && matchingOp.qubits != null && !matchingOp.qubits.isEmpty())
-                        ? matchingOp.qubits.size()
-                        : usedQubitsCount;
+    private static final Pattern QC_QUBIT_VAR_PATTERN = Pattern.compile("QuantumCircuit\\s*\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\b");
 
-                adaptedCode = adaptedCode.replaceAll("def\\s+([A-Za-z0-9_]+)\\s*\\(\\s*n\\s*=\\s*\\d+", "def $1(n = " + opQubits);
+    private String detectQubitParamName(String code) {
+        if (code != null) {
+            Matcher m = QC_QUBIT_VAR_PATTERN.matcher(code);
+            if (m.find()) {
+                return m.group(1);
+            }
+        }
+        return "n";
+    }
 
-                if (matchingOp != null && matchingOp.dslParams != null) {
-                    Object aVal = matchingOp.dslParams.get("targets") != null
-                            ? matchingOp.dslParams.get("targets")
-                            : (matchingOp.dslParams.get("values") != null ? matchingOp.dslParams.get("values") : matchingOp.dslParams.get("value"));
-                    if (aVal != null) {
-                        String targetsStr = formatPythonList(aVal);
-                        if (adaptedCode.contains("a =") || adaptedCode.contains("a=")) {
-                            adaptedCode = adaptedCode.replaceAll("a\\s*=\\s*\\[?[0-9,\\s]*\\]?", "a = " + Matcher.quoteReplacement(targetsStr));
-                        } else if (adaptedCode.contains("m =")) {
-                            adaptedCode = adaptedCode.replaceAll("m\\s*=\\s*\\d+", "a = " + Matcher.quoteReplacement(targetsStr));
-                            adaptedCode = adaptedCode.replaceAll("def\\s+([A-Za-z0-9_]+)\\s*\\(\\s*n\\s*=\\s*\\d+\\s*,\\s*m\\s*=\\s*\\d+\\s*\\)", "def $1(n = " + opQubits + ", a = " + Matcher.quoteReplacement(targetsStr) + ")");
-                        }
-                    }
+    private String resolveFormattedParamValue(
+            String pName,
+            String curDef,
+            String qubitParamName,
+            int nQubits,
+            Map<String, Object> dslParams) {
+        String lower = pName.toLowerCase(Locale.ROOT);
+        if (pName.equals(qubitParamName) || "n".equals(lower) || "qubits".equals(lower)) {
+            return String.valueOf(Math.max(1, nQubits));
+        }
 
-                    Object kVal = matchingOp.dslParams.get("iterations") != null
-                            ? matchingOp.dslParams.get("iterations")
-                            : matchingOp.dslParams.get("k");
-                    if (kVal != null) {
-                        if (adaptedCode.contains("k =") || adaptedCode.contains("k=")) {
-                            adaptedCode = adaptedCode.replaceAll("k\\s*=\\s*\\d+", "k = " + kVal);
-                        }
-                        adaptedCode = adaptedCode.replaceAll("for\\s+_\\s+in\\s+range\\(\\s*\\d+\\s*\\):", "for _ in range(" + kVal + "):");
-                    }
+        Object val = null;
+        if (dslParams != null) {
+            if (dslParams.get("values") instanceof Map<?, ?> vm && vm.containsKey(pName)) {
+                val = vm.get(pName);
+            } else if (dslParams.get("customParams") instanceof Map<?, ?> cm && cm.containsKey(pName)) {
+                val = cm.get(pName);
+            } else if (dslParams.containsKey(pName)) {
+                val = dslParams.get(pName);
+            }
+
+            // Semantic fallbacks for backwards compatibility with legacy payloads
+            if (val == null) {
+                if ("a".equals(lower) || "targets".equals(lower)) {
+                    val = dslParams.get("targets") != null ? dslParams.get("targets") : dslParams.get("value");
+                } else if ("k".equals(lower) || "iterations".equals(lower)) {
+                    val = dslParams.get("iterations") != null ? dslParams.get("iterations") : dslParams.get("k");
+                } else if ("control".equals(lower) || "controls".equals(lower)) {
+                    val = dslParams.get("controls") != null ? dslParams.get("controls") : dslParams.get("control");
+                } else if ("controlled".equals(lower) || "target".equals(lower)) {
+                    val = dslParams.get("controlled") != null ? dslParams.get("controlled") : dslParams.get("target");
+                } else if ("alpha".equals(lower) || "phase".equals(lower) || "angle".equals(lower)) {
+                    val = dslParams.get("phase") != null ? dslParams.get("phase") : dslParams.get("alpha");
+                } else if ("order".equals(lower)) {
+                    val = dslParams.get("order");
                 }
-
-                entry.setValue(adaptedCode);
-                String funcName = extractFunctionName(adaptedCode);
-                if (funcName == null) {
-                    funcName = toSafeFunctionName(gateName);
-                }
-                gateToFunctionMap.put(gateName, funcName);
-                topLevelDefs.putIfAbsent(funcName, adaptedCode);
-            } else {
-                errorLines.add("# Error loading gate " + gateName + "\n\n");
             }
         }
 
-        // Emitir las funciones dependientes (resueltas vía CallNode en el DSL) antes de las puertas de la cuadrícula
-        Map<String, String> availableByFuncName = buildAvailableGateDefsMap(payload);
+        if (val == null || String.valueOf(val).trim().isEmpty()) {
+            return (curDef != null && !curDef.isEmpty()) ? curDef : null;
+        }
+
+        boolean curDefExpectsList = curDef == null || curDef.isEmpty() || "None".equals(curDef) || curDef.startsWith("[");
+        if (curDefExpectsList
+                && ("a".equals(lower) || "targets".equals(lower) || "control".equals(lower) || "controls".equals(lower))) {
+            return formatPythonList(val);
+        }
+        if ("order".equals(lower)) {
+            String ord = String.valueOf(val).trim().replace("'", "").replace("\"", "");
+            return ("+".equals(ord) || "-".equals(ord)) ? ("'" + ord + "'") : ((curDef != null && !curDef.isEmpty()) ? curDef : "'+'");
+        }
+        return formatDynamicParamValue(pName, val, curDef);
+    }
+
+    private String adaptGateCode(String rawCode, String gateType, int n, String gateName, Map<String, Object> params) {
+        String adapted = sanitizePythonGateDef(rawCode, null);
+        int safeN = Math.max(1, n);
+
+        String targetFn = toSafeFunctionName(gateName);
+        String existingFn = extractFunctionName(adapted);
+        if (existingFn != null && gateName != null && gateType != null
+                && !gateName.equals(gateType) && !existingFn.equals(targetFn)) {
+            adapted = adapted.replaceFirst("(?m)^def\\s+" + Pattern.quote(existingFn) + "\\b", "def " + Matcher.quoteReplacement(targetFn));
+        }
+
+        String qubitParamName = detectQubitParamName(adapted);
+        Matcher defMatcher = DEF_FULL_PATTERN.matcher(adapted);
+        if (defMatcher.find()) {
+            boolean hadAngleParamInDef = false;
+            List<String> updatedParts = new ArrayList<>();
+
+            boolean hadDefaultParam = false;
+            for (String rawPart : defMatcher.group(4).split(",(?![^\\[]*\\])")) {
+                String part = rawPart.trim();
+                if (part.isEmpty()) continue;
+                String[] eqSplit = part.split("=", 2);
+                String pName = eqSplit[0].trim();
+                String curDef = eqSplit.length > 1 ? eqSplit[1].trim() : "";
+                if (curDef.contains("math.pi") || curDef.contains("pi")) {
+                    hadAngleParamInDef = true;
+                }
+
+                String formatted = resolveFormattedParamValue(pName, curDef, qubitParamName, safeN, params);
+                String emittedPart;
+                if (formatted != null && formatted.startsWith("[") && formatted.endsWith("]")
+                        && !isNativeListParam(adapted, pName, curDef)) {
+                    // Keep scalar default on functions that don't handle list arguments natively;
+                    // the top-level #CALCULUS# emitter will iterate over the multi-value list.
+                    emittedPart = (!curDef.isEmpty() || !hadDefaultParam) ? part : (pName + " = 0");
+                } else if (formatted != null) {
+                    emittedPart = pName + " = " + formatted;
+                } else {
+                    emittedPart = (!curDef.isEmpty() || !hadDefaultParam) ? part : (pName + " = 0");
+                }
+                if (emittedPart.contains("=")) {
+                    hadDefaultParam = true;
+                }
+                updatedParts.add(emittedPart);
+            }
+
+            String replacement = defMatcher.group(1) + defMatcher.group(2) + defMatcher.group(3)
+                    + String.join(", ", updatedParts) + defMatcher.group(5);
+            adapted = defMatcher.replaceFirst(Matcher.quoteReplacement(replacement));
+
+            if (params != null && !hadAngleParamInDef) {
+                Object phaseObj = params.get("phase") != null ? params.get("phase") : params.get("alpha");
+                if (phaseObj != null && !(phaseObj instanceof List<?>) && !String.valueOf(phaseObj).trim().isEmpty()) {
+                    String rawPhase = String.valueOf(phaseObj).trim();
+                    if (!rawPhase.contains(",") && !(rawPhase.startsWith("[") && rawPhase.endsWith("]"))) {
+                        String phaseStr = rawPhase.replaceAll("(?<![.\\w])pi(?![\\w])", "math.pi");
+                        adapted = adapted.replaceAll(
+                                "(\\.\\s*append\\s*\\(\\s*get[A-Za-z0-9_]+\\s*\\(\\s*[^,)]+\\s*,\\s*)math\\.pi(?:\\s*[/*+-]\\s*[0-9.]+)?",
+                                "$1" + Matcher.quoteReplacement(phaseStr));
+                    }
+                }
+            }
+        }
+
+        return adapted;
+    }
+
+    private Map<String, String> resolveTransitiveDependencies(
+            Map<String, String> rootDefs,
+            List<QiskitCode> allDbGates,
+            Map<String, String> temporalGateCodes) {
+
+        Map<String, String> availableByFn = new LinkedHashMap<>();
+        Map<String, String> lowerToCanonical = new HashMap<>();
+
+        if (allDbGates != null) {
+            for (QiskitCode qc : allDbGates) {
+                registerAvailableDef(qc != null ? qc.getName() : null, qc != null ? qc.getCode() : null, availableByFn, lowerToCanonical);
+            }
+        }
+        if (temporalGateCodes != null) {
+            for (Map.Entry<String, String> entry : temporalGateCodes.entrySet()) {
+                registerAvailableDef(entry.getKey(), entry.getValue(), availableByFn, lowerToCanonical);
+            }
+        }
+
         Map<String, String> orderedDefs = new LinkedHashMap<>();
+        Set<String> visiting = new HashSet<>();
+        Set<String> visited = new HashSet<>();
 
-        if (payload.getDependencyGates() != null) {
-            for (String depFn : payload.getDependencyGates()) {
-                if (depFn == null || depFn.trim().isEmpty()) {
-                    continue;
-                }
-                String key = depFn.trim();
-                String safeKey = toSafeFunctionName(key);
-                if (orderedDefs.containsKey(key) || orderedDefs.containsKey(safeKey)) {
-                    continue;
-                }
-                String depCode = topLevelDefs.containsKey(key)
-                        ? topLevelDefs.get(key)
-                        : (topLevelDefs.containsKey(safeKey) ? topLevelDefs.get(safeKey) : availableByFuncName.get(key));
-                if (depCode == null || depCode.trim().isEmpty()) {
-                    depCode = availableByFuncName.get(safeKey);
-                }
-                if (depCode != null && !depCode.trim().isEmpty()) {
-                    String canonicalFn = extractFunctionName(depCode);
-                    orderedDefs.putIfAbsent(canonicalFn != null ? canonicalFn : key, depCode.trim());
-                }
-            }
+        for (String rootFn : rootDefs.keySet()) {
+            resolveDfs(rootFn, rootDefs, availableByFn, lowerToCanonical, visiting, visited, orderedDefs);
         }
 
-        for (Map.Entry<String, String> entry : topLevelDefs.entrySet()) {
-            orderedDefs.putIfAbsent(entry.getKey(), entry.getValue());
-        }
-
-        // Saneamiento final de definiciones (parámetros duplicados/inválidos, U.get*, math.pi y aridad de llamadas)
         Map<String, Integer> knownParamCounts = new HashMap<>();
         for (Map.Entry<String, String> entry : orderedDefs.entrySet()) {
             String cleaned = sanitizePythonGateDef(entry.getValue(), null);
@@ -345,266 +658,176 @@ public class CircuitEditorService {
             entry.setValue(sanitizePythonGateDef(entry.getValue(), knownParamCounts));
         }
 
-        for (String defCode : orderedDefs.values()) {
-            initialize.append(defCode).append("\n\n\n");
+        return orderedDefs;
+    }
+
+    private void registerAvailableDef(
+            String gateName,
+            String code,
+            Map<String, String> availableByFn,
+            Map<String, String> lowerToCanonical) {
+        if (code == null || code.trim().isEmpty()) return;
+        String trimmed = code.trim();
+        String fn = extractFunctionName(trimmed);
+        if (fn != null) {
+            availableByFn.putIfAbsent(fn, trimmed);
+            lowerToCanonical.putIfAbsent(fn.toLowerCase(Locale.ROOT), fn);
         }
-        for (String errLine : errorLines) {
-            initialize.append(errLine);
+        if (gateName != null && !gateName.trim().isEmpty()) {
+            String safeFn = toSafeFunctionName(gateName);
+            availableByFn.putIfAbsent(safeFn, trimmed);
+            lowerToCanonical.putIfAbsent(safeFn.toLowerCase(Locale.ROOT), fn != null ? fn : safeFn);
+        }
+    }
+
+    private void resolveDfs(
+            String fnName,
+            Map<String, String> rootDefs,
+            Map<String, String> availableByFn,
+            Map<String, String> lowerToCanonical,
+            Set<String> visiting,
+            Set<String> visited,
+            Map<String, String> orderedDefs) {
+
+        if (fnName == null || fnName.isEmpty() || visited.contains(fnName) || visiting.contains(fnName)) {
+            return;
         }
 
-        StringBuilder calculus = new StringBuilder();
-        StringBuilder measures = new StringBuilder();
-
-        for (OpItem op : operations) {
-            String gateName = op.name;
-            List<String> qStrs = new ArrayList<>();
-            for (Integer q : op.qubits) {
-                qStrs.add(q.toString());
+        String canonicalFn = fnName;
+        String code = rootDefs.getOrDefault(fnName, availableByFn.get(fnName));
+        if (code == null) {
+            String mapped = lowerToCanonical.get(fnName.toLowerCase(Locale.ROOT));
+            if (mapped != null) {
+                canonicalFn = mapped;
+                code = rootDefs.getOrDefault(mapped, availableByFn.get(mapped));
             }
-            String qubitsList = String.join(", ", qStrs);
+        }
+        if (code == null || code.trim().isEmpty() || visited.contains(canonicalFn) || visiting.contains(canonicalFn)) {
+            return;
+        }
 
-            if (gateName.equals("M") || gateName.equalsIgnoreCase("Measure")) {
-                for (Integer q : op.qubits) {
-                    int targetBit = usedQubitsCount - q - 1;
-                    calculus.append("circuit.measure(").append(q).append(", ").append(targetBit).append(")\n");
-                    measures.append("circuit.measure(").append(q).append(", ").append(targetBit).append(")\n");
-                }
-            } else if (gateName.equals("H")) {
-                for (Integer q : op.qubits) {
-                    calculus.append("circuit.h(").append(q).append(")\n");
-                }
-            } else if (gateName.equals("X")) {
-                for (Integer q : op.qubits) {
-                    calculus.append("circuit.x(").append(q).append(")\n");
-                }
-            } else {
-                String displayGateName = findFunctionName(gateToFunctionMap, gateName);
-                if (displayGateName == null || displayGateName.equals("0") || displayGateName.equals(gateName)) {
-                    displayGateName = gateToFunctionMap.getOrDefault(gateName, "get" + (gateName.equals("0") ? "Subcircuito_0" : gateName.replace(" ", "_")));
-                }
-                String callArgs = "";
-                if (usedGatesMapping != null && usedGatesMapping.containsKey(gateName)) {
-                    String gCode = usedGatesMapping.get(gateName);
-                    if (gCode != null) {
-                        Matcher matcher = Pattern.compile("def\\s+[^\\(\\r\\n]+?\\s*\\((.*?)\\)").matcher(gCode);
-                        if (matcher.find()) {
-                            String paramsStr = matcher.group(1).trim();
-                            int nQubits = op.qubits.size();
+        visiting.add(canonicalFn);
 
-                            Object aVal = null;
-                            if (op.dslParams != null) {
-                                if (op.dslParams.get("targets") != null) aVal = op.dslParams.get("targets");
-                                else if (op.dslParams.get("values") != null) aVal = op.dslParams.get("values");
-                                else if (op.dslParams.get("value") != null) aVal = op.dslParams.get("value");
-                            }
-                            if (aVal == null) {
-                                Matcher aDefMatcher = Pattern.compile("a\\s*=\\s*(\\[?[0-9,\\s]+\\]?)").matcher(paramsStr);
-                                if (aDefMatcher.find()) {
-                                    aVal = aDefMatcher.group(1);
-                                }
-                            }
-                            if (aVal == null && (gateName.equals("Oracle") || gateName.equals("Grover"))) {
-                                aVal = "[2]";
-                            }
-
-                            Object kVal = (op.dslParams != null && (op.dslParams.get("iterations") != null || op.dslParams.get("k") != null))
-                                    ? (op.dslParams.get("iterations") != null ? op.dslParams.get("iterations") : op.dslParams.get("k"))
-                                    : null;
-                            if (kVal == null) {
-                                Matcher kDefMatcher = Pattern.compile("k\\s*=\\s*(\\d+)").matcher(paramsStr);
-                                if (kDefMatcher.find()) kVal = kDefMatcher.group(1);
-                                else kVal = "2";
-                            }
-
-                            Object mVal = (op.dslParams != null && op.dslParams.get("value") != null) ? op.dslParams.get("value") : null;
-                            if (mVal == null && gateName.equals("Oracle")) {
-                                List<OpItem> oracles = new ArrayList<>();
-                                for (OpItem oi : operations) {
-                                    if (oi.name.equals("Oracle")) oracles.add(oi);
-                                }
-                                int idx = oracles.indexOf(op);
-                                mVal = (idx % 2 == 0) ? 4 : 9;
-                            }
-
-                            List<String> argList = new ArrayList<>();
-                            String[] rawParamParts = paramsStr.split(",(?![^\\[]*\\])");
-                            for (String part : rawParamParts) {
-                                String paramName = part.split("=")[0].trim();
-                                if (paramName.equals("n")) {
-                                    argList.add(String.valueOf(nQubits));
-                                } else if (paramName.equals("a")) {
-                                    argList.add(formatPythonList(aVal));
-                                } else if (paramName.equals("k")) {
-                                    argList.add(String.valueOf(kVal));
-                                } else if (paramName.equals("m")) {
-                                    argList.add(String.valueOf(mVal != null ? mVal : "2"));
-                                }
-                            }
-                            if (argList.isEmpty() && paramsStr.contains("n")) {
-                                argList.add(String.valueOf(nQubits));
-                            }
-                            callArgs = String.join(", ", argList);
-                        }
-                    }
-                }
-                calculus.append("circuit.append(").append(displayGateName).append("(").append(callArgs).append("), [").append(qubitsList).append("])\n");
+        String bodyWithoutHeader = DEF_HEADER_PATTERN.matcher(code).replaceFirst("");
+        Matcher m = CALL_FN_PATTERN.matcher(bodyWithoutHeader);
+        while (m.find()) {
+            String called = m.group(1);
+            if (called.equals(canonicalFn)) {
+                continue;
+            }
+            if (rootDefs.containsKey(called)
+                    || availableByFn.containsKey(called)
+                    || lowerToCanonical.containsKey(called.toLowerCase(Locale.ROOT))) {
+                resolveDfs(called, rootDefs, availableByFn, lowerToCanonical, visiting, visited, orderedDefs);
             }
         }
 
-        templateCode = replaceTokens(templateCode, "#QUBITS#", String.valueOf(usedQubitsCount));
-        templateCode = replaceTokens(templateCode, "#OUTPUT_QUBITS#", String.valueOf(usedQubitsCount));
-
-        if (payload.getQubitsConfigurationName() != null) {
-            Optional<QubitsConfiguration> optConfig = this.qubitsConfigurationDao.findById(payload.getQubitsConfigurationName());
-            if (optConfig.isPresent() && optConfig.get().getMatrix() != null) {
-                int[] matrix = optConfig.get().getMatrix();
-                List<String> layoutList = new ArrayList<>();
-                int sliceEnd = Math.min(usedQubitsCount, matrix.length);
-                for (int i = 0; i < sliceEnd; i++) {
-                    layoutList.add(String.valueOf(matrix[i]));
-                }
-                String layoutStr = String.join(", ", layoutList);
-                templateCode = replaceTokens(templateCode, "#QUBITS_LAYOUT#", layoutStr);
-            } else {
-                templateCode = replaceTokens(templateCode, ", initial_layout=[#QUBITS_LAYOUT#])", ")");
-            }
-        } else {
-            templateCode = replaceTokens(templateCode, ", initial_layout=[#QUBITS_LAYOUT#])", ")");
-        }
-
-        templateCode = templateCode.replaceAll("(?m)^from\\s+math\\s+import\\s+pi\\s*$", "import math");
-        templateCode = replaceTokens(templateCode, "#INITIALIZE#", initialize.toString());
-        templateCode = replaceTokens(templateCode, "#CALCULUS#", calculus.toString());
-        templateCode = replaceTokens(templateCode, "#MEASURES#", measures.toString());
-        templateCode = replaceTokens(templateCode, "#SHOTS#", "1000");
-
-        if (measures.length() == 0) {
-            templateCode = templateCode.replaceAll(
-                    "'''\\s*\\r?\\n(?:#[^\\r\\n]*\\r?\\n)*\\s*for\\s+j\\s+in\\s+range\\(startQubit,\\s*qubits\\)\\s*:\\s*\\r?\\n\\s*circuit\\.measure\\(j,\\s*j\\)\\s*\\r?\\n'''",
-                    "for j in range(startQubit, qubits) :\n\tcircuit.measure(j, j)");
-        }
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("CODE", templateCode);
-
-        return result;
+        visiting.remove(canonicalFn);
+        visited.add(canonicalFn);
+        orderedDefs.put(canonicalFn, code.trim());
     }
 
-    private String replaceTokens(String templateCode, String token, String replacement) {
-        if (templateCode.contains(token)) {
-            return templateCode.replace(token, replacement);
+    private static class CallEmissionSpec {
+        final String callArgs;
+        final List<Map.Entry<String, String>> scalarListLoops;
+
+        CallEmissionSpec(String callArgs, List<Map.Entry<String, String>> scalarListLoops) {
+            this.callArgs = callArgs;
+            this.scalarListLoops = scalarListLoops;
         }
-        return templateCode;
     }
 
-    private String findFunctionName(Map<String, String> gateToFunctionMap, String gateName) {
-        if (gateToFunctionMap.containsKey(gateName)) {
-            return gateToFunctionMap.get(gateName);
+    private boolean isNativeListParam(String code, String paramName, String rawDefault) {
+        if (rawDefault != null && rawDefault.trim().startsWith("[")) {
+            return true;
         }
-        for (Map.Entry<String, String> entry : gateToFunctionMap.entrySet()) {
-            String key = entry.getKey();
-            if (key.equalsIgnoreCase(gateName) ||
-                    key.replace(" ", "_").equalsIgnoreCase(gateName.replace(" ", "_"))) {
-                return entry.getValue();
-            }
+        if (code == null || paramName == null || paramName.isEmpty()) {
+            return false;
         }
-        return gateName;
+        String body = DEF_HEADER_PATTERN.matcher(code).replaceFirst("");
+        String quoted = Pattern.quote(paramName);
+        if (Pattern.compile("\\bisinstance\\s*\\(\\s*" + quoted + "\\b").matcher(body).find()) return true;
+        if (Pattern.compile("\\bfor\\s+[A-Za-z_][A-Za-z0-9_]*\\s+in\\s+\\(?\\s*" + quoted + "\\b").matcher(body).find()) return true;
+        if (Pattern.compile("\\b" + quoted + "\\s*\\[").matcher(body).find()) return true;
+        if (Pattern.compile("\\blen\\s*\\(\\s*" + quoted + "\\s*\\)").matcher(body).find()) return true;
+        if (Pattern.compile("\\.mcp\\s*\\([^,]+,\\s*" + quoted + "\\s*,").matcher(body).find()) return true;
+        if (Pattern.compile("\\.append\\s*\\([^\\r\\n]*\\)\\s*,\\s*" + quoted + "\\s*(?:,|\\))").matcher(body).find()) return true;
+        return false;
     }
 
-    private String extractFunctionName(String code) {
-        if (code == null)
-            return null;
-        Pattern pattern = Pattern.compile("(?m)^\\s*def\\s+([^\\(\\r\\n]+?)\\s*\\(");
-        Matcher matcher = pattern.matcher(code);
-        if (matcher.find()) {
-            return sanitizePythonIdentifier(matcher.group(1));
+    private Map<String, String> extractRawParamDefaults(String rawCode) {
+        Map<String, String> defaults = new HashMap<>();
+        if (rawCode == null) return defaults;
+        Matcher m = DEF_PARAMS_PATTERN.matcher(rawCode);
+        if (!m.find()) return defaults;
+        for (String rawPart : m.group(1).trim().split(",(?![^\\[]*\\])")) {
+            String part = rawPart.trim();
+            if (part.isEmpty()) continue;
+            String[] eq = part.split("=", 2);
+            defaults.put(eq[0].trim(), eq.length > 1 ? eq[1].trim() : "");
         }
-        return null;
+        return defaults;
     }
 
-    private String sanitizePythonIdentifier(String rawName) {
-        if (rawName == null || rawName.trim().isEmpty()) {
-            return "getGate";
-        }
-        String sanitized = rawName.trim().replaceAll("[^A-Za-z0-9_]", "_");
-        if (sanitized.isEmpty() || Character.isDigit(sanitized.charAt(0))) {
-            sanitized = "get_" + sanitized;
-        }
-        return sanitized;
-    }
+    private CallEmissionSpec buildCallEmissionSpec(String gateCode, String rawGateCode, OpItem op) {
+        if (gateCode == null) return new CallEmissionSpec("", List.of());
+        Matcher matcher = DEF_PARAMS_PATTERN.matcher(gateCode);
+        if (!matcher.find()) return new CallEmissionSpec("", List.of());
 
-    private String toSafeFunctionName(String gateName) {
-        if (gateName == null || gateName.isEmpty())
-            return "getGate";
-        String sanitized = gateName.replaceAll("[^a-zA-Z0-9_]", "_");
-        if (sanitized.startsWith("get")) {
-            return sanitized;
-        }
-        return "get" + (sanitized.equals("0") ? "Subcircuito_0" : sanitized);
-    }
+        String paramsStr = matcher.group(1).trim();
+        if (paramsStr.isEmpty()) return new CallEmissionSpec("", List.of());
 
-    private Map<String, String> buildAvailableGateDefsMap(CircuitEditorPayload payload) {
-        Map<String, String> map = new LinkedHashMap<>();
+        int nQubits = op.qubits.size();
+        String qubitParamName = detectQubitParamName(gateCode);
+        Map<String, String> rawDefaults = extractRawParamDefaults(rawGateCode);
+        List<String> argList = new ArrayList<>();
+        List<Map.Entry<String, String>> scalarListLoops = new ArrayList<>();
 
-        // 1. Prioridad: puertas almacenadas en la base de datos (QiskitCodeDao)
-        List<QiskitCode> allDbGates = this.qiskitCodeDao.findAll();
-        if (allDbGates != null) {
-            for (QiskitCode qc : allDbGates) {
-                if (qc == null || qc.getCode() == null || qc.getCode().trim().isEmpty())
-                    continue;
-                String trimmed = qc.getCode().trim();
-                String fn = extractFunctionName(trimmed);
-                if (fn != null) {
-                    map.putIfAbsent(fn, trimmed);
-                }
-                if (qc.getName() != null && !qc.getName().isEmpty()) {
-                    map.putIfAbsent(qc.getName(), trimmed);
-                    map.putIfAbsent(toSafeFunctionName(qc.getName()), trimmed);
+        for (String rawPart : paramsStr.split(",(?![^\\[]*\\])")) {
+            String part = rawPart.trim();
+            if (part.isEmpty()) continue;
+            String[] eqSplit = part.split("=", 2);
+            String paramName = eqSplit[0].trim();
+            String curDef = eqSplit.length > 1 ? eqSplit[1].trim() : "";
+
+            String formatted = resolveFormattedParamValue(paramName, curDef, qubitParamName, nQubits, op.dslParams);
+            if (formatted != null && !formatted.isEmpty()) {
+                boolean isListValue = formatted.startsWith("[") && formatted.endsWith("]");
+                String rawDef = rawDefaults.getOrDefault(paramName, curDef);
+                if (isListValue && !isNativeListParam(rawGateCode, paramName, rawDef)) {
+                    scalarListLoops.add(Map.entry(paramName, formatted));
+                    argList.add("_" + paramName);
+                } else {
+                    argList.add(formatted);
                 }
             }
         }
-
-        // 2. Respaldo para puertas temporales o aún no persistidas enviadas en el payload
-        if (payload != null && payload.getGateCodes() != null) {
-            for (Map.Entry<String, String> entry : payload.getGateCodes().entrySet()) {
-                String code = entry.getValue();
-                if (code == null || code.trim().isEmpty())
-                    continue;
-                String trimmed = code.trim();
-                String fn = extractFunctionName(trimmed);
-                if (fn != null) {
-                    map.putIfAbsent(fn, trimmed);
-                }
-                if (entry.getKey() != null && !entry.getKey().isEmpty()) {
-                    map.putIfAbsent(entry.getKey(), trimmed);
-                    map.putIfAbsent(toSafeFunctionName(entry.getKey()), trimmed);
-                }
-            }
-        }
-
-        return map;
+        return new CallEmissionSpec(String.join(", ", argList), scalarListLoops);
     }
 
-    private int extractParamCount(String code) {
-        if (code == null) return 0;
-        Matcher m = Pattern.compile("def\\s+[^\\(\\r\\n]+?\\s*\\(([^)]*)\\)").matcher(code);
-        if (!m.find()) return 0;
-        String params = m.group(1).trim();
-        if (params.isEmpty()) return 0;
-        int count = 0;
-        for (String p : params.split(",(?![^\\[]*\\])")) {
-            if (!p.trim().isEmpty()) count++;
+    private String formatDynamicParamValue(String paramName, Object val, String currentDefault) {
+        if (val instanceof List<?>) {
+            return formatPythonList(val);
         }
-        return count;
+        String raw = String.valueOf(val).trim();
+        if (currentDefault != null && currentDefault.startsWith("[")) {
+            return formatPythonList(raw);
+        }
+        if (currentDefault != null && (currentDefault.startsWith("'") || currentDefault.startsWith("\""))) {
+            String unquoted = raw.replaceAll("^['\"]|['\"]$", "");
+            return "'" + unquoted + "'";
+        }
+        if (raw.contains(",") || (raw.startsWith("[") && raw.endsWith("]"))) {
+            return formatPythonList(raw);
+        }
+        return raw.replaceAll("(?<![.\\w])pi(?![\\w])", "math.pi");
     }
 
     private String sanitizePythonGateDef(String code, Map<String, Integer> knownParamCounts) {
         if (code == null) return "";
         String result = code.trim();
 
-        // 1. Sanear nombre de función (espacios/caracteres inválidos) y parámetros duplicados o inválidos en def
-        Pattern defPattern = Pattern.compile("(?m)^(def\\s+)([^\\(\\r\\n]+?)(\\s*\\()([^)]*)(\\)\\s*:)");
-        Matcher defMatcher = defPattern.matcher(result);
+        Matcher defMatcher = DEF_FULL_PATTERN.matcher(result);
         if (defMatcher.find()) {
             String safeFnName = sanitizePythonIdentifier(defMatcher.group(2));
             String paramsStr = defMatcher.group(4);
@@ -623,35 +846,26 @@ public class CircuitEditorService {
             result = defMatcher.replaceFirst(Matcher.quoteReplacement(replacement));
         }
 
-        // 1b. Reemplazar referencias heredadas a circuits[0]. / circuit. por la variable local de QuantumCircuit (ej. U.)
-        Matcher localCircMatcher = Pattern.compile("(?m)^[ \\t]*([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*QuantumCircuit\\s*\\(").matcher(result);
+        Matcher localCircMatcher = LOCAL_CIRCUIT_PATTERN.matcher(result);
         if (localCircMatcher.find()) {
             String localVar = localCircMatcher.group(1);
             result = result.replaceAll("\\bcircuits\\[\\d+\\]\\.", Matcher.quoteReplacement(localVar + "."));
             if (!"circuit".equals(localVar)) {
-                result = result.replaceAll("\\bcircuit\\.", Matcher.quoteReplacement(localVar + "."));
+                result = result.replaceAll("(?<![.\\w])circuit\\.", Matcher.quoteReplacement(localVar + "."));
             }
         }
 
-        // 1c. Eliminar barreras dentro de funciones que devuelven .to_gate() (Qiskit no permite 'barrier' en un Gate)
         if (result.contains(".to_gate(")) {
             result = result.replaceAll("(?m)^[ \\t]*[A-Za-z_][A-Za-z0-9_]*\\.barrier[ \\t]*\\([^)]*\\)[ \\t]*(?:\\r?\\n)?", "");
         }
 
-        // 2. Corregir llamadas erróneas tipo U.getMCP_p(...) -> U.append(getMCP_p(n), list(range(n)))
         result = result.replaceAll("(?m)^([ \\t]*)(U|qc)\\.(get[A-Za-z0-9_]+)\\s*\\([^)]*\\)\\s*$", "$1$2.append($3(n), list(range(n)))");
-
-        // 3. Corregir U.append(getFoo(...)) sin lista de qubits -> añadir , list(range(n))
-        result = result.replaceAll("\\b(U|qc)\\.append\\(\\s*(get[A-Za-z0-9_]+\\s*\\([^)]*\\))\\s*\\)", "$1.append($2, list(range(n)))");
-
-        // 4. Normalizar 3.141592653589793 y pi suelto a math.pi
+        result = result.replaceAll("(?m)\\b(U|qc)\\.append\\(\\s*(get[A-Za-z0-9_]+\\s*\\([^()]*\\))\\s*\\)\\s*$", "$1.append($2, list(range(n)))");
         result = result.replace("3.141592653589793", "math.pi");
         result = result.replaceAll("(?<![.\\w])pi(?![\\w])", "math.pi");
 
-        // 5. Ajustar aridad de llamadas getFoo(arg1, arg2, ...) si excede los parámetros de def getFoo(...)
         if (knownParamCounts != null && !knownParamCounts.isEmpty()) {
-            Pattern callPattern = Pattern.compile("(?<!def\\s)\\b(get[A-Za-z0-9_]+)\\s*\\(([^()]*)\\)");
-            Matcher callMatcher = callPattern.matcher(result);
+            Matcher callMatcher = GET_CALL_WITH_ARGS_PATTERN.matcher(result);
             StringBuffer sb = new StringBuffer();
             while (callMatcher.find()) {
                 String calledFn = callMatcher.group(1);
@@ -679,30 +893,81 @@ public class CircuitEditorService {
         return result;
     }
 
+    private int extractParamCount(String code) {
+        if (code == null) return 0;
+        Matcher m = DEF_PARAMS_PATTERN.matcher(code);
+        if (!m.find()) return 0;
+        String params = m.group(1).trim();
+        if (params.isEmpty()) return 0;
+        int count = 0;
+        for (String p : params.split(",(?![^\\[]*\\])")) {
+            if (!p.trim().isEmpty()) count++;
+        }
+        return count;
+    }
+
+    private String extractFunctionName(String code) {
+        if (code == null) return null;
+        Matcher matcher = DEF_HEADER_PATTERN.matcher(code);
+        return matcher.find() ? sanitizePythonIdentifier(matcher.group(1)) : null;
+    }
+
+    private String sanitizePythonIdentifier(String rawName) {
+        if (rawName == null || rawName.trim().isEmpty()) return "getGate";
+        String sanitized = rawName.trim().replaceAll("[^A-Za-z0-9_]", "_");
+        if (sanitized.isEmpty() || Character.isDigit(sanitized.charAt(0))) {
+            sanitized = "get_" + sanitized;
+        }
+        return sanitized;
+    }
+
+    private String toSafeFunctionName(String gateName) {
+        if (gateName == null || gateName.trim().isEmpty()) return "getGate";
+        String sanitized = gateName.trim().replaceAll("[^a-zA-Z0-9_]", "_");
+        if (sanitized.isEmpty()) return "getGate";
+        if (sanitized.startsWith("get")) return sanitized;
+        return Character.isDigit(sanitized.charAt(0)) ? "get_" + sanitized : "get" + sanitized;
+    }
+
+    private String findFunctionName(Map<String, String> gateToFunctionMap, String gateName) {
+        if (gateToFunctionMap.containsKey(gateName)) {
+            return gateToFunctionMap.get(gateName);
+        }
+        for (Map.Entry<String, String> entry : gateToFunctionMap.entrySet()) {
+            String key = entry.getKey();
+            if (key.equalsIgnoreCase(gateName)
+                    || key.replace(" ", "_").equalsIgnoreCase(gateName.replace(" ", "_"))) {
+                return entry.getValue();
+            }
+        }
+        return toSafeFunctionName(gateName);
+    }
+
     private String formatPythonList(Object val) {
-        if (val == null)
-            return "[2]";
-        if (val instanceof List) {
-            List<?> list = (List<?>) val;
+        if (val == null) return "[2]";
+        if (val instanceof List<?> list) {
             List<String> items = new ArrayList<>();
             for (Object obj : list) {
-                if (obj != null)
-                    items.add(obj.toString().trim());
+                if (obj != null) {
+                    String s = obj.toString().trim().replaceAll("(?<![.\\w])pi(?![\\w])", "math.pi");
+                    if (!s.isEmpty()) items.add(s);
+                }
             }
             return "[" + String.join(", ", items) + "]";
         }
         String str = val.toString().trim();
-        if (str.startsWith("[") && str.endsWith("]")) {
-            return str;
+        String inner = (str.startsWith("[") && str.endsWith("]"))
+                ? str.substring(1, str.length() - 1).trim()
+                : str;
+        List<String> items = new ArrayList<>();
+        for (String p : inner.split(",")) {
+            String cleaned = p.trim().replaceAll("(?<![.\\w])pi(?![\\w])", "math.pi");
+            if (!cleaned.isEmpty()) items.add(cleaned);
         }
-        if (str.contains(",")) {
-            String[] parts = str.split(",");
-            List<String> items = new ArrayList<>();
-            for (String p : parts) {
-                items.add(p.trim());
-            }
-            return "[" + String.join(", ", items) + "]";
-        }
-        return "[" + str + "]";
+        return "[" + String.join(", ", items) + "]";
+    }
+
+    private String replaceTokens(String templateCode, String token, String replacement) {
+        return templateCode.contains(token) ? templateCode.replace(token, replacement) : templateCode;
     }
 }

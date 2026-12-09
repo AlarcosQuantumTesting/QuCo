@@ -1,0 +1,549 @@
+.dsl-circuit-preview-card {
+  margin-top: 8px;
+  border: 1px solid #cfe3e5;
+  border-radius: 8px;
+  background-color: #fbfefe;
+  overflow: hidden;
+}
+
+.dsl-circuit-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  background: linear-gradient(90deg, #eef8f9 0%, #f5f9fa 100%);
+  border-bottom: 1px solid #d9ecee;
+}
+
+.dsl-circuit-preview-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent !important;
+  border: none !important;
+  padding: 2px 4px;
+  margin: 0;
+  color: #0b5c63 !important;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border-radius: 5px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dsl-circuit-preview-toggle:hover {
+  background-color: rgba(0, 139, 149, 0.12) !important;
+  color: #06454a !important;
+}
+
+.dsl-preview-icon {
+  color: #008b95;
+  font-size: 12px;
+}
+
+.dsl-preview-status-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 10px;
+}
+
+.dsl-preview-status-pill.ok {
+  background-color: #d6f1f3;
+  color: #006970;
+}
+
+.dsl-preview-status-pill.warn {
+  background-color: #fff3cd;
+  color: #8a5a00;
+}
+
+.dsl-circuit-preview-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dsl-preview-params {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dsl-param-chip {
+  font-family: monospace;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: #e8f1f3;
+  color: #37474f;
+  border: 1px solid #cfd8dc;
+}
+
+.dsl-qubit-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.dsl-qubit-stepper-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #546e7a;
+  margin-right: 2px;
+}
+
+.dsl-qubit-pill {
+  min-width: 22px;
+  height: 21px;
+  padding: 0 5px;
+  margin: 0;
+  border-radius: 5px;
+  border: 1px solid #b8d5d8 !important;
+  background-color: #ffffff !important;
+  color: #37474f !important;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.dsl-qubit-pill:hover {
+  background-color: #e0f2f4 !important;
+  border-color: #008b95 !important;
+  color: #006970 !important;
+}
+
+.dsl-qubit-pill.active {
+  background-color: #008b95 !important;
+  border-color: #008b95 !important;
+  color: #ffffff !important;
+}
+
+.dsl-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #b8d5d8;
+  border-radius: 6px;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+
+.dsl-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 21px;
+  padding: 0;
+  margin: 0;
+  border: none !important;
+  border-radius: 0 !important;
+  background-color: transparent !important;
+  color: #0b5c63 !important;
+  font-size: 10px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dsl-zoom-btn:hover:not(:disabled) {
+  background-color: #e0f2f4 !important;
+  color: #006970 !important;
+}
+
+.dsl-zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.dsl-zoom-reset {
+  min-width: 38px;
+  height: 21px;
+  padding: 0 5px;
+  margin: 0;
+  border: none !important;
+  border-left: 1px solid #d4e6e8 !important;
+  border-right: 1px solid #d4e6e8 !important;
+  border-radius: 0 !important;
+  background-color: #f5fbfb !important;
+  color: #37474f !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dsl-zoom-reset:hover {
+  background-color: #e0f2f4 !important;
+  color: #006970 !important;
+}
+
+.dsl-circuit-preview-body {
+  padding: 6px 8px;
+  transition: opacity 0.18s ease;
+}
+
+.dsl-circuit-preview-body.dimmed {
+  opacity: 0.55;
+}
+
+.dsl-circuit-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 12px;
+  color: #78909c;
+  font-size: 12px;
+  font-style: italic;
+}
+
+.dsl-svg-scroll {
+  width: 100%;
+  max-height: 360px;
+  overflow-x: scroll;
+  overflow-y: auto;
+  display: flex;
+  justify-content: flex-start;
+  align-items: flex-start;
+  padding: 4px 0 8px 0;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: #7ab8be #e6f2f3;
+}
+
+.dsl-svg-scroll::-webkit-scrollbar {
+  height: 9px;
+  width: 9px;
+}
+
+.dsl-svg-scroll::-webkit-scrollbar-track {
+  background: #e6f2f3;
+  border-radius: 6px;
+}
+
+.dsl-svg-scroll::-webkit-scrollbar-thumb {
+  background: #6eb3ba;
+  border-radius: 6px;
+  border: 2px solid #e6f2f3;
+}
+
+.dsl-svg-scroll::-webkit-scrollbar-thumb:hover {
+  background: #008b95;
+}
+
+.quirk-circuit-svg {
+  flex: 0 0 auto;
+  display: block;
+  margin: 0 auto;
+  user-select: none;
+}
+
+/* Wires & labels */
+.quirk-qubit-idx {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  fill: #607d8b;
+}
+
+.quirk-ket-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  fill: #263238;
+}
+
+.quirk-wire-quantum {
+  stroke: #546e7a;
+  stroke-width: 1.6;
+}
+
+.quirk-wire-classical {
+  stroke: #455a64;
+  stroke-width: 1.25;
+}
+
+/* Loop enclosure */
+.quirk-loop-frame {
+  fill: rgba(126, 87, 194, 0.06);
+  stroke: #7e57c2;
+  stroke-width: 1.4;
+  stroke-dasharray: 5 3;
+}
+
+.quirk-loop-badge-bg {
+  fill: #5e35b1;
+}
+
+.quirk-loop-badge-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  fill: #ffffff;
+}
+
+/* Single-qubit Quirk tiles */
+.quirk-tile {
+  stroke-width: 1.6;
+}
+
+.quirk-tile.tone-hadamard {
+  fill: #e6f7f8;
+  stroke: #008b95;
+}
+
+.quirk-tile.tone-pauli {
+  fill: #e8f4fd;
+  stroke: #1976d2;
+}
+
+.quirk-tile.tone-phase {
+  fill: #f3ecff;
+  stroke: #6a1b9a;
+}
+
+.quirk-tile.tone-rotation {
+  fill: #fff7e6;
+  stroke: #d97706;
+}
+
+.quirk-tile.tone-control {
+  fill: #eef0ff;
+  stroke: #3949ab;
+}
+
+.quirk-tile.tone-identity {
+  fill: #f1f5f9;
+  stroke: #94a3b8;
+}
+
+.quirk-tile.tone-measure {
+  fill: #1e293b;
+  stroke: #0f172a;
+}
+
+.quirk-tile-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.tone-text-hadamard { fill: #006068; }
+.tone-text-pauli { fill: #0d47a1; }
+.tone-text-phase { fill: #4a148c; }
+.tone-text-rotation { fill: #92400e; }
+.tone-text-control { fill: #283593; }
+.tone-text-identity { fill: #475569; }
+
+.quirk-tile-sub {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  fill: #64748b;
+}
+
+/* Meter gauge */
+.quirk-meter-arc {
+  fill: none;
+  stroke: #e2e8f0;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.quirk-meter-needle {
+  stroke: #38bdf8;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.quirk-meter-pivot {
+  fill: #38bdf8;
+}
+
+.quirk-meter-sub {
+  font-size: 9px;
+  font-weight: 700;
+  fill: #fbbf24;
+}
+
+/* Controlled / CNOT / SWAP */
+.quirk-ctrl-line {
+  stroke: #283593;
+  stroke-width: 1.9;
+}
+
+.quirk-ctrl-dot {
+  fill: #283593;
+}
+
+.quirk-cnot-circle {
+  fill: #ffffff;
+  stroke: #283593;
+  stroke-width: 2;
+}
+
+.quirk-cnot-cross {
+  stroke: #283593;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.quirk-swap-x {
+  stroke: #283593;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+/* Multi-qubit composite block */
+.quirk-block-rect {
+  fill: #008b95;
+  stroke: #00666e;
+  stroke-width: 1.6;
+}
+
+.quirk-block-bus {
+  stroke: #008b95;
+  stroke-width: 2.2;
+  stroke-dasharray: 4 3;
+}
+
+.quirk-block-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  fill: #ffffff;
+}
+
+.quirk-block-sub {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  fill: #d0f4f7;
+}
+
+/* Dark mode */
+:host-context(body.dark-mode) .dsl-circuit-preview-card {
+  background-color: #161c24;
+  border-color: #2b3c46;
+}
+
+:host-context(body.dark-mode) .dsl-circuit-preview-header {
+  background: linear-gradient(90deg, #1b2832 0%, #1d242e 100%);
+  border-bottom-color: #2b3c46;
+}
+
+:host-context(body.dark-mode) .dsl-circuit-preview-toggle {
+  color: #80deea !important;
+}
+
+:host-context(body.dark-mode) .dsl-circuit-preview-toggle:hover {
+  background-color: rgba(128, 222, 234, 0.12) !important;
+  color: #e0f7fa !important;
+}
+
+:host-context(body.dark-mode) .dsl-preview-status-pill.ok {
+  background-color: #14393f;
+  color: #80deea;
+}
+
+:host-context(body.dark-mode) .dsl-param-chip {
+  background-color: #222d38;
+  color: #cfd8dc;
+  border-color: #37474f;
+}
+
+:host-context(body.dark-mode) .dsl-qubit-stepper-label {
+  color: #90a4ae;
+}
+
+:host-context(body.dark-mode) .dsl-qubit-pill {
+  background-color: #1e2933 !important;
+  border-color: #37474f !important;
+  color: #cfd8dc !important;
+}
+
+:host-context(body.dark-mode) .dsl-qubit-pill.active {
+  background-color: #008b95 !important;
+  border-color: #008b95 !important;
+  color: #ffffff !important;
+}
+
+:host-context(body.dark-mode) .dsl-zoom-group {
+  background-color: #1e2933;
+  border-color: #37474f;
+}
+
+:host-context(body.dark-mode) .dsl-zoom-btn {
+  color: #80deea !important;
+}
+
+:host-context(body.dark-mode) .dsl-zoom-btn:hover:not(:disabled) {
+  background-color: #263844 !important;
+  color: #e0f7fa !important;
+}
+
+:host-context(body.dark-mode) .dsl-zoom-reset {
+  background-color: #19232c !important;
+  border-color: #37474f !important;
+  color: #cfd8dc !important;
+}
+
+:host-context(body.dark-mode) .dsl-zoom-reset:hover {
+  background-color: #263844 !important;
+  color: #ffffff !important;
+}
+
+:host-context(body.dark-mode) .dsl-svg-scroll {
+  scrollbar-color: #008b95 #1e2a33;
+}
+
+:host-context(body.dark-mode) .dsl-svg-scroll::-webkit-scrollbar-track {
+  background: #1e2a33;
+}
+
+:host-context(body.dark-mode) .dsl-svg-scroll::-webkit-scrollbar-thumb {
+  background: #2f7b84;
+  border-color: #1e2a33;
+}
+
+:host-context(body.dark-mode) .dsl-svg-scroll::-webkit-scrollbar-thumb:hover {
+  background: #00acc1;
+}
+
+:host-context(body.dark-mode) .quirk-qubit-idx { fill: #90a4ae; }
+:host-context(body.dark-mode) .quirk-ket-label { fill: #eceff1; }
+:host-context(body.dark-mode) .quirk-wire-quantum { stroke: #78909c; }
+:host-context(body.dark-mode) .quirk-wire-classical { stroke: #90a4ae; }
+
+:host-context(body.dark-mode) .quirk-tile.tone-hadamard { fill: #12363b; stroke: #26c6da; }
+:host-context(body.dark-mode) .tone-text-hadamard { fill: #80deea; }
+:host-context(body.dark-mode) .quirk-tile.tone-pauli { fill: #142c44; stroke: #42a5f5; }
+:host-context(body.dark-mode) .tone-text-pauli { fill: #90caf9; }
+:host-context(body.dark-mode) .quirk-tile.tone-phase { fill: #28193d; stroke: #ab47bc; }
+:host-context(body.dark-mode) .tone-text-phase { fill: #ce93d8; }
+:host-context(body.dark-mode) .quirk-tile.tone-rotation { fill: #332511; stroke: #ffb300; }
+:host-context(body.dark-mode) .tone-text-rotation { fill: #ffe082; }
+:host-context(body.dark-mode) .quirk-tile.tone-control { fill: #1d2244; stroke: #7986cb; }
+:host-context(body.dark-mode) .tone-text-control { fill: #c5cae9; }
+:host-context(body.dark-mode) .quirk-tile.tone-identity { fill: #1e293b; stroke: #64748b; }
+:host-context(body.dark-mode) .tone-text-identity { fill: #cbd5e1; }
+:host-context(body.dark-mode) .quirk-tile-sub { fill: #b0bec5; }
+
+:host-context(body.dark-mode) .quirk-ctrl-line,
+:host-context(body.dark-mode) .quirk-cnot-cross,
+:host-context(body.dark-mode) .quirk-swap-x { stroke: #9fa8da; }
+:host-context(body.dark-mode) .quirk-ctrl-dot { fill: #9fa8da; }
+:host-context(body.dark-mode) .quirk-cnot-circle { fill: #161c24; stroke: #9fa8da; }
+
+:host-context(body.dark-mode) .quirk-loop-frame {
+  fill: rgba(179, 157, 219, 0.08);
+  stroke: #9575cd;
+}
