@@ -216,7 +216,7 @@ export class CircuitEditorComponent {
   dslHelpActiveTab: 'overview' | 'template' | 'dsl' | 'code' | 'metadata' = 'overview';
   dslEditorTab: 'dsl' | 'code' = 'dsl';
   dslPaletteCategory: 'common' | 'control' | 'basic' | 'blocks' = 'common';
-  dslBasicSubCategory: 'all' | 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'measurement' = 'all';
+  dslBasicSubCategory: 'all' | 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'library' | 'measurement' = 'all';
   showDslCodePreview: boolean = false;
   dslCommonFilterMode: 'most_used' | 'recent' = 'most_used';
   dslTokenUsageList: Array<{
@@ -2556,17 +2556,23 @@ export class CircuitEditorComponent {
     return all.filter(g => this.classifyBasicGateSubCategory(g) === this.dslBasicSubCategory);
   }
 
-  private classifyBasicGateSubCategory(gate: EdGate): 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'measurement' {
+  private classifyBasicGateSubCategory(gate: EdGate): 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'library' | 'measurement' {
     const name = (gate?.name || '').trim();
     const desc = (gate?.description || '').toLowerCase();
     const code = (gate?.code || '').toLowerCase();
     if (code.includes('.measure(') || code.includes('.to_instruction(') || desc.includes('measure')) {
       return 'measurement';
     }
-    if (/\btheta\b/.test(code) || desc.includes('rotation')) {
+    if ((code.includes('qiskit.circuit.library') && !code.includes('.control(')) || desc.includes('fourier') || desc.includes('transform')) {
+      return 'library';
+    }
+    if (/\bcontrols?\b/.test(code) || code.includes('.control(') || /\.(cx|cy|cz|ch|ccx|mcx|mcp|mcrz|cry|crx|crz|cp|swap|cswap)\s*\(/.test(code) || desc.includes('controlled') || desc.includes('toffoli') || desc.includes('fredkin')) {
+      return 'controlled';
+    }
+    if (/\btheta\b/.test(code) || desc.includes('rotation') || desc.includes('phase p(')) {
       return 'rotations';
     }
-    if ((gate?.qubits && gate.qubits >= 2) || /\bcontrols?\b/.test(code) || desc.includes('controlled') || desc.includes('toffoli') || desc.includes('fredkin')) {
+    if (gate?.qubits && gate.qubits >= 2) {
       return 'controlled';
     }
     if (name.includes('¼') || desc.includes('eighth') || code.includes('.t(') || code.includes('.tdg(')) {
@@ -2784,7 +2790,7 @@ export class CircuitEditorComponent {
     this.dslPaletteCategory = cat;
   }
 
-  setDslBasicSubCategory(sub: 'all' | 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'measurement') {
+  setDslBasicSubCategory(sub: 'all' | 'half' | 'quarter' | 'eighth' | 'controlled' | 'rotations' | 'library' | 'measurement') {
     this.dslBasicSubCategory = sub;
   }
 
