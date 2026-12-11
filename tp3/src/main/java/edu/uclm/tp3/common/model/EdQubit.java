@@ -1,25 +1,19 @@
 package edu.uclm.tp3.common.model;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.OneToMany;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
-
-@Entity
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class EdQubit {
-    @Id
     private String id;
-    @ManyToOne @JsonIgnore
-    private EdCircuit circuit;
-    @OneToMany(mappedBy = "qubitId", cascade = jakarta.persistence.CascadeType.ALL, orphanRemoval = true)
-    private List<EdGate> gates;
+
+    private List<EdGate> gates = new ArrayList<>();
 
     public EdQubit() {
-        this.id = java.util.UUID.randomUUID().toString();
+        this.id = UUID.randomUUID().toString();
     }
 
     public List<EdGate> getGates() {
@@ -36,13 +30,5 @@ public class EdQubit {
 
     public void setId(String id) {
         this.id = id;
-    }
-
-    public EdCircuit getCircuit() {
-        return circuit;
-    }
-
-    public void setCircuit(EdCircuit circuit) {
-        this.circuit = circuit;
     }
 }

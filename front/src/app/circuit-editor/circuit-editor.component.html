@@ -685,6 +685,10 @@
       </div>
       <div class="modal-message-delete">
         <p>Are you sure you want to delete the generic DSL gate <strong>{{dslGateToDelete?.name}}</strong>?</p>
+        <div *ngIf="dslDeleteError" class="dsl-placement-inline-error" style="width: 100%; margin: 10px 0;" role="alert">
+          <i class="fas fa-ban"></i>
+          <span>{{ dslDeleteError }}</span>
+        </div>
         <div class="modal-buttons">
           <button class="btn btn-delete-modal" (click)="confirmDeleteDslGate()">Yes, delete</button>
           <button class="btn btn-cancel-delete-modal" (click)="cancelDeleteDslGate()">Cancel</button>

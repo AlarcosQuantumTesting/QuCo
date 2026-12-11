@@ -81,6 +81,7 @@ export class CircuitEditorComponent {
   moveErrorShake: boolean = false;
   private moveErrorShakeTimer: any = null;
   dslPlacementError: string = '';
+  dslDeleteError: string = '';
 
   reassigningPlacedGateContext: {
     transactionId: string;
@@ -3079,6 +3080,7 @@ export class CircuitEditorComponent {
 
   openDeleteDslGateModal(gate: EdGate) {
     this.dslGateToDelete = gate;
+    this.dslDeleteError = '';
     this.showDeleteDslGateModal = true;
   }
 
@@ -3086,6 +3088,7 @@ export class CircuitEditorComponent {
     if (!this.dslGateToDelete) return;
     const gateToRemove = this.dslGateToDelete;
     const gateName = gateToRemove.name || '';
+    this.dslDeleteError = '';
 
     this.qiskitService.deleteFromServer(gateToRemove).subscribe({
       next: () => {
@@ -3098,21 +3101,21 @@ export class CircuitEditorComponent {
         }
         this.refreshDslTemplates();
         this.dslGateToDelete = undefined;
+        this.dslDeleteError = '';
         this.showDeleteDslGateModal = false;
         this.mensajeTemporal = `Generic gate '${gateName}' deleted from database.`;
         setTimeout(() => this.mensajeTemporal = '', 2500);
       },
       error: (err) => {
         console.error('Error deleting generic gate from database:', err);
-        alert(`Could not delete gate '${gateName}': ${err?.error?.message || err?.message || 'Backend error'}`);
-        this.dslGateToDelete = undefined;
-        this.showDeleteDslGateModal = false;
+        this.dslDeleteError = err?.error?.message || err?.message || `Could not delete gate '${gateName}'.`;
       }
     });
   }
 
   cancelDeleteDslGate() {
     this.dslGateToDelete = undefined;
+    this.dslDeleteError = '';
     this.showDeleteDslGateModal = false;
   }
 
