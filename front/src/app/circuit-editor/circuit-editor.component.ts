@@ -1,4 +1,4 @@
-import { Component, ElementRef, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, ViewChild } from '@angular/core';
 import { firstValueFrom, Observable } from 'rxjs';
 import { shareReplay } from 'rxjs/operators';
 import { EdCircuit, EdGate, EdQubit } from './EdCircuit';
@@ -30,6 +30,66 @@ interface CircuitGate { id: string; name: string; column: number; qubits: number
   styleUrls: ['./circuit-editor.component.css'],
 })
 export class CircuitEditorComponent {
+
+  // Context menu for gates already placed on the circuit grid
+  placedGateContextMenu: {
+    visible: boolean;
+    x: number;
+    y: number;
+    qubit: number;
+    column: number;
+    gateName: string;
+    qubitsLabel: string;
+    canEdit: boolean;
+  } = {
+    visible: false,
+    x: 0,
+    y: 0,
+    qubit: -1,
+    column: -1,
+    gateName: '',
+    qubitsLabel: '',
+    canEdit: false
+  };
+
+  editingPlacedGateContext: {
+    transactionId: string;
+    column: number;
+    oldQubits: number[];
+    originalGate: EdGate;
+  } | null = null;
+  private transactionSeq: number = 0;
+
+  movingPlacedGateContext: {
+    mode: 'move' | 'duplicate';
+    transactionId: string;
+    sourceColumn: number;
+    oldQubits: number[];
+    relativeOffsets: number[];
+    gateName: string;
+    gateTemplate: EdGate;
+  } | null = null;
+
+  moveHoverPreview: {
+    column: number;
+    startQubit: number;
+    targetQubits: number[];
+    conflictingQubits: number[];
+    valid: boolean;
+  } | null = null;
+  moveErrorMessage: string = '';
+  moveErrorShake: boolean = false;
+  private moveErrorShakeTimer: any = null;
+  dslPlacementError: string = '';
+
+  reassigningPlacedGateContext: {
+    transactionId: string;
+    sourceColumn: number;
+    oldQubits: number[];
+    gateTemplate: EdGate;
+    previousSelectedGate?: EdGate;
+  } | null = null;
+  qubitSelectionNotice: string = '';
 
   creatingNewGate: boolean = false;
   selectedGate?: EdGate;
@@ -217,6 +277,10 @@ export class CircuitEditorComponent {
           const edGate = new EdGate(rawName, g.qubits);
           edGate.description = g.description || '';
           edGate.code = g.code || '';
+          const dbExpr = (g.dslExpression || g.dsl_expression || '').trim().replace(/⊗/g, '&');
+          if (dbExpr) {
+            edGate.dslExpression = dbExpr;
+          }
           edGate.isGeneric = Boolean(g.isGeneric ?? g.generic ?? g.isDslGeneric ?? false);
           (edGate as any).isFunction = g.function ?? g.isFunction;
           edGate.type = g.type || (isBasic ? 'genericBasic' : (edGate.isGeneric ? 'generic' : 'custom'));
@@ -288,7 +352,19 @@ export class CircuitEditorComponent {
   private loadStoredDslExpressions(): Record<string, string> {
     try {
       const raw = localStorage.getItem(this.DSL_EXPRESSIONS_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : {};
+      if (!raw) return {};
+      const parsed: Record<string, string> = JSON.parse(raw) || {};
+      let migrated = false;
+      for (const key of Object.keys(parsed)) {
+        if (typeof parsed[key] === 'string' && parsed[key].includes('⊗')) {
+          parsed[key] = parsed[key].replace(/⊗/g, '&');
+          migrated = true;
+        }
+      }
+      if (migrated) {
+        localStorage.setItem(this.DSL_EXPRESSIONS_STORAGE_KEY, JSON.stringify(parsed));
+      }
+      return parsed;
     } catch {
       return {};
     }
@@ -322,9 +398,14 @@ export class CircuitEditorComponent {
     const allDbGates = this.getAllDbGates();
     const storedMap = this.loadStoredDslExpressions();
     for (const dg of this.dslGenericGates) {
+      const dbExpr = (dg.dslExpression || '').trim().replace(/⊗/g, '&');
+      if (dbExpr) {
+        dg.dslExpression = dbExpr;
+        continue;
+      }
       const stored = dg.name ? storedMap[dg.name] : '';
       if (stored && stored.trim()) {
-        dg.dslExpression = stored.trim();
+        dg.dslExpression = stored.trim().replace(/⊗/g, '&');
       } else if (dg.code) {
         const decomp = this.dslService.decompilePythonToDsl(dg.code, allDbGates);
         if (decomp.expression) {
@@ -827,13 +908,22 @@ export class CircuitEditorComponent {
     if (event.target.checked) {
       if (this.selectedQubitsForGate.length >= this.selectedGate!.qubits) {
         event.target.checked = false;
-        alert(`This gate only requires ${this.selectedGate!.qubits} qubits.`);
+        this.qubitSelectionNotice = `Maximum ${this.selectedGate!.qubits} qubit(s) selected — uncheck one first to choose q${index}.`;
         return;
       }
+      this.qubitSelectionNotice = '';
       this.selectedQubitsForGate.push(index);
     } else {
+      this.qubitSelectionNotice = '';
       this.selectedQubitsForGate = this.selectedQubitsForGate.filter(i => i !== index);
     }
+  }
+
+  onReassignColumnChange(newCol: number) {
+    this.pendingColumn = Number(newCol);
+    const available = new Set(this.getAvailableQubits(this.pendingColumn));
+    this.selectedQubitsForGate = this.selectedQubitsForGate.filter(q => available.has(q));
+    this.qubitSelectionNotice = '';
   }
 
   confirmGatePlacement(selectedQubits: number[], column: number) {
@@ -843,16 +933,34 @@ export class CircuitEditorComponent {
     const selected = [...this.selectedQubitsForGate].sort((a, b) => a - b);
 
     if (selected.length === 0) {
-      alert("Please select at least one qubit.");
+      this.qubitSelectionNotice = 'Please select at least one qubit.';
       return;
     }
 
     if (selected.length !== this.selectedGate.qubits) {
-      alert(`This gate requires ${this.selectedGate.qubits} qubits.`);
+      this.qubitSelectionNotice = `This gate requires exactly ${this.selectedGate.qubits} qubit(s).`;
       return;
     }
 
-    const transactionId = `T-${Date.now()}`;
+    if (this.reassigningPlacedGateContext) {
+      const ctx = this.reassigningPlacedGateContext;
+      const targetColumn = this.pendingColumn;
+
+      this.clearPlacedGateInstance(ctx.oldQubits, ctx.sourceColumn, ctx.transactionId);
+      this.placeConfiguredGateOnExactQubits(ctx.gateTemplate, selected, targetColumn);
+
+      this.selectedGate = ctx.previousSelectedGate;
+      this.reassigningPlacedGateContext = null;
+      this.qubitSelectionNotice = '';
+      this.showGatePlacementModal = false;
+      this.pendingColumn = null;
+      this.selectedQubitsForGate = [];
+      this.mensajeTemporal = `Updated qubits for '${ctx.gateTemplate.name}' → Col ${targetColumn} (${this.formatQubitsLabel(selected)}).`;
+      setTimeout(() => this.mensajeTemporal = '', 2500);
+      return;
+    }
+
+    const transactionId = `T-${Date.now()}-${++this.transactionSeq}`;
     column = this.pendingColumn;
 
     const groups: number[][] = [];
@@ -935,7 +1043,12 @@ export class CircuitEditorComponent {
   }
 
   cancelGatePlacement() {
+    if (this.reassigningPlacedGateContext) {
+      this.selectedGate = this.reassigningPlacedGateContext.previousSelectedGate;
+    }
     this.showGatePlacementModal = false;
+    this.reassigningPlacedGateContext = null;
+    this.qubitSelectionNotice = '';
     this.pendingColumn = null;
     this.selectedQubitsForGate = [];
     this.currentStartQubit = null;
@@ -1015,6 +1128,463 @@ export class CircuitEditorComponent {
     this.mostrarModalCrear = false;
   }
 
+  @HostListener('document:click')
+  onDocumentClickClosePlacedMenu() {
+    if (this.placedGateContextMenu.visible) {
+      this.closePlacedGateMenu();
+    }
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscapeClosePlacedMenu() {
+    if (this.placedGateContextMenu.visible) {
+      this.closePlacedGateMenu();
+    }
+    if (this.movingPlacedGateContext) {
+      this.cancelMovePlacedGate();
+    }
+  }
+
+  @HostListener('window:scroll')
+  onScrollClosePlacedMenu() {
+    if (this.placedGateContextMenu.visible) {
+      this.closePlacedGateMenu();
+    }
+  }
+
+  private resolveConfigurableSourceGate(placedGate: EdGate): EdGate | null {
+    if (!placedGate) return null;
+    const dslType = (placedGate as any).dslParams?.type || placedGate.dslType || placedGate.name || '';
+    const allDb = this.getAllDbGates();
+    const byType = allDb.find(g => (g.name || '').toLowerCase() === dslType.toLowerCase())
+      || (this.temporalGates || []).find(g => (g.name || '').toLowerCase() === (placedGate.name || '').toLowerCase());
+
+    if (byType && (byType.isBasicGate || byType.isGeneric || byType.isDslGeneric || byType.isTemporal)) {
+      return byType;
+    }
+    if (placedGate.isBasicGate || placedGate.isGeneric || placedGate.isDslGeneric || placedGate.isTemporal || (placedGate as any).dslParams) {
+      return placedGate;
+    }
+    return null;
+  }
+
+  private getPlacedGateQubits(placedGate: EdGate, qubit: number): number[] {
+    const txId = (placedGate as any).transactionId;
+    if (txId) {
+      const regs = this.gateRegistry.filter(r => r.transactionId === txId);
+      const set = new Set<number>();
+      for (const r of regs) {
+        for (const q of (r.qubits || [])) set.add(q);
+      }
+      if (set.size > 0) {
+        return Array.from(set).sort((a, b) => a - b);
+      }
+    }
+    const fallback = [qubit, ...(placedGate.targetQubits || [])];
+    return Array.from(new Set(fallback)).sort((a, b) => a - b);
+  }
+
+  private formatQubitsLabel(qubits: number[]): string {
+    if (!qubits || qubits.length === 0) return '';
+    if (qubits.length === 1) return `q${qubits[0]}`;
+    const isContiguous = qubits.every((q, idx) => idx === 0 || q === qubits[idx - 1] + 1);
+    if (isContiguous) {
+      return `q${qubits[0]}..q${qubits[qubits.length - 1]}`;
+    }
+    return qubits.map(q => `q${q}`).join(', ');
+  }
+
+  openPlacedGateMenu(event: MouseEvent, qubit: number, column: number) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!this.circuit) return;
+
+    const clickedGate = this.circuit.qubits[qubit]?.gates[column];
+    if (!clickedGate || clickedGate.name === 'I' || (clickedGate.parentQubit !== undefined && clickedGate.name === '0')) {
+      this.closePlacedGateMenu();
+      return;
+    }
+
+    if (this.movingPlacedGateContext) {
+      if (event.type === 'click') {
+        const clickedTx = (clickedGate as any).transactionId;
+        if (this.movingPlacedGateContext.mode === 'move' && clickedTx && clickedTx === this.movingPlacedGateContext.transactionId) {
+          this.completeMovePlacedGate(qubit, column);
+        } else {
+          const verb = this.movingPlacedGateContext.mode === 'duplicate' ? 'duplicate' : 'move';
+          this.triggerMoveError(`Col ${column} · q${qubit} is occupied by ${clickedGate.name}. Choose a highlighted free cell to ${verb}.`);
+        }
+        return;
+      }
+      this.cancelMovePlacedGate();
+    }
+
+    const qubits = this.getPlacedGateQubits(clickedGate, qubit);
+    const sourceGate = this.resolveConfigurableSourceGate(clickedGate);
+
+    const menuWidth = 216;
+    const menuHeight = sourceGate ? 240 : 204;
+    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8));
+    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8));
+
+    this.placedGateContextMenu = {
+      visible: true,
+      x,
+      y,
+      qubit,
+      column,
+      gateName: clickedGate.name || 'Gate',
+      qubitsLabel: this.formatQubitsLabel(qubits),
+      canEdit: Boolean(sourceGate)
+    };
+  }
+
+  closePlacedGateMenu() {
+    this.placedGateContextMenu.visible = false;
+  }
+
+  private buildPlacedGateTemplate(placedGate: EdGate, qubit: number): {
+    transactionId: string;
+    oldQubits: number[];
+    gateTemplate: EdGate;
+  } {
+    const transactionId = (placedGate as any).transactionId || '';
+    const regs = transactionId ? this.gateRegistry.filter(r => r.transactionId === transactionId) : [];
+    const oldQubits = this.getPlacedGateQubits(placedGate, qubit);
+
+    const gateTemplate = placedGate.copy();
+    gateTemplate.qubits = oldQubits.length;
+    const regParams = regs[0]?.dslParams || (placedGate as any).dslParams;
+    if (regParams) {
+      (gateTemplate as any).dslParams = JSON.parse(JSON.stringify(regParams));
+    }
+    if (regs[0]?.isGeneric) {
+      gateTemplate.isGeneric = true;
+    }
+    return { transactionId, oldQubits, gateTemplate };
+  }
+
+  private findConflictingQubits(targetQubits: number[], column: number, ignoreTransactionId?: string): number[] {
+    if (!this.circuit) return [];
+    const conflicting: number[] = [];
+    for (const q of targetQubits) {
+      if (q < this.circuit.qubits.length) {
+        const existingCell = this.circuit.qubits[q].gates[column];
+        if (existingCell && existingCell.name !== 'I' && (!ignoreTransactionId || (existingCell as any).transactionId !== ignoreTransactionId)) {
+          conflicting.push(q);
+        }
+      }
+    }
+    return conflicting;
+  }
+
+  private clearPlacedGateInstance(qubits: number[], column: number, transactionId?: string): void {
+    if (!this.circuit) return;
+    for (const q of qubits) {
+      if (q >= 0 && q < this.circuit.qubits.length) {
+        const empty = new EdGate('I', 1);
+        empty.columnIndex = column;
+        this.circuit.qubits[q].gates[column] = empty;
+      }
+    }
+    if (transactionId) {
+      this.gateRegistry = this.gateRegistry.filter(r => r.transactionId !== transactionId);
+    }
+  }
+
+  startSelectQubitsForPlacedGate() {
+    const { qubit, column } = this.placedGateContextMenu;
+    this.closePlacedGateMenu();
+    this.cancelMovePlacedGate();
+    if (!this.circuit || qubit < 0 || column < 0) return;
+
+    const placedGate = this.circuit.qubits[qubit]?.gates[column];
+    if (!placedGate || placedGate.name === 'I') return;
+
+    const { transactionId, oldQubits, gateTemplate } = this.buildPlacedGateTemplate(placedGate, qubit);
+
+    this.reassigningPlacedGateContext = {
+      transactionId,
+      sourceColumn: column,
+      oldQubits,
+      gateTemplate,
+      previousSelectedGate: this.selectedGate
+    };
+    this.selectedGate = gateTemplate;
+    this.pendingColumn = column;
+    this.selectedQubitsForGate = [...oldQubits];
+    this.qubitSelectionNotice = '';
+    this.showGatePlacementModal = true;
+  }
+
+  startMovePlacedGateFromMenu(mode: 'move' | 'duplicate' = 'move') {
+    const { qubit, column } = this.placedGateContextMenu;
+    this.closePlacedGateMenu();
+    this.cancelMovePlacedGate();
+    if (!this.circuit || qubit < 0 || column < 0) return;
+
+    const placedGate = this.circuit.qubits[qubit]?.gates[column];
+    if (!placedGate || placedGate.name === 'I') return;
+
+    const { transactionId, oldQubits, gateTemplate } = this.buildPlacedGateTemplate(placedGate, qubit);
+    const relativeOffsets = oldQubits.map(q => q - oldQubits[0]);
+
+    this.movingPlacedGateContext = {
+      mode,
+      transactionId,
+      sourceColumn: column,
+      oldQubits,
+      relativeOffsets,
+      gateName: placedGate.name || 'Gate',
+      gateTemplate
+    };
+    this.moveHoverPreview = null;
+    this.moveErrorMessage = '';
+    this.moveErrorShake = false;
+  }
+
+  startDuplicatePlacedGateFromMenu() {
+    this.startMovePlacedGateFromMenu('duplicate');
+  }
+
+  cancelMovePlacedGate() {
+    if (this.moveErrorShakeTimer) {
+      clearTimeout(this.moveErrorShakeTimer);
+      this.moveErrorShakeTimer = null;
+    }
+    this.movingPlacedGateContext = null;
+    this.moveHoverPreview = null;
+    this.moveErrorMessage = '';
+    this.moveErrorShake = false;
+  }
+
+  private triggerMoveError(message: string) {
+    this.moveErrorMessage = message;
+    this.moveErrorShake = false;
+    if (this.moveErrorShakeTimer) {
+      clearTimeout(this.moveErrorShakeTimer);
+      this.moveErrorShakeTimer = null;
+    }
+    this.moveErrorShakeTimer = setTimeout(() => {
+      this.moveErrorShake = true;
+      this.moveErrorShakeTimer = setTimeout(() => {
+        this.moveErrorShake = false;
+        this.moveErrorShakeTimer = null;
+      }, 320);
+    }, 0);
+  }
+
+  onMoveHoverCell(qubit: number, column: number) {
+    if (!this.movingPlacedGateContext || !this.circuit) return;
+    const ctx = this.movingPlacedGateContext;
+    const targetQubits = ctx.relativeOffsets.map(off => qubit + off);
+    const ignoreTxId = ctx.mode === 'move' ? ctx.transactionId : undefined;
+    const conflictingQubits = this.findConflictingQubits(targetQubits, column, ignoreTxId);
+
+    const valid = conflictingQubits.length === 0;
+    this.moveHoverPreview = {
+      column,
+      startQubit: qubit,
+      targetQubits,
+      conflictingQubits,
+      valid
+    };
+    if (valid && this.moveErrorMessage) {
+      this.moveErrorMessage = '';
+    }
+  }
+
+  onMoveLeaveGrid() {
+    this.moveHoverPreview = null;
+  }
+
+  getMovePreviewClass(qubit: number, column: number): 'valid' | 'invalid' | '' {
+    if (!this.moveHoverPreview || this.moveHoverPreview.column !== column) return '';
+    if (!this.moveHoverPreview.targetQubits.includes(qubit)) return '';
+    return this.moveHoverPreview.valid ? 'valid' : 'invalid';
+  }
+
+  isMoveConflictGate(qubit: number, column: number): boolean {
+    if (!this.moveHoverPreview || this.moveHoverPreview.valid || this.moveHoverPreview.column !== column || !this.circuit) {
+      return false;
+    }
+    const cell = this.circuit.qubits[qubit]?.gates[column];
+    if (!cell || cell.name === 'I') return false;
+    const gateQubits = [qubit, ...(cell.targetQubits || [])];
+    return gateQubits.some(q => this.moveHoverPreview!.conflictingQubits.includes(q));
+  }
+
+  getMovePreviewLabel(): string {
+    if (!this.moveHoverPreview) return '';
+    const range = this.formatQubitsLabel(this.moveHoverPreview.targetQubits);
+    if (this.moveHoverPreview.valid) {
+      return `Col ${this.moveHoverPreview.column} · ${range}`;
+    }
+    const conflicts = this.moveHoverPreview.conflictingQubits.map(q => `q${q}`).join(', ');
+    return `Blocked at Col ${this.moveHoverPreview.column} (${conflicts} occupied)`;
+  }
+
+  isGateBeingMoved(qubit: number, column: number): boolean {
+    if (!this.movingPlacedGateContext || !this.circuit) return false;
+    if (column !== this.movingPlacedGateContext.sourceColumn) return false;
+    const cell = this.circuit.qubits[qubit]?.gates[column];
+    if (!cell || cell.name === 'I') return false;
+    const txId = (cell as any).transactionId;
+    return Boolean(txId && txId === this.movingPlacedGateContext.transactionId);
+  }
+
+  completeMovePlacedGate(destStartQubit: number, destColumn: number) {
+    if (!this.movingPlacedGateContext || !this.circuit) return;
+    const ctx = this.movingPlacedGateContext;
+
+    const targetQubits = ctx.relativeOffsets.map(off => destStartQubit + off);
+
+    // No-op if moving back onto exact same position
+    if (
+      ctx.mode === 'move' &&
+      destColumn === ctx.sourceColumn &&
+      targetQubits.length === ctx.oldQubits.length &&
+      targetQubits.every((q, idx) => q === ctx.oldQubits[idx])
+    ) {
+      this.cancelMovePlacedGate();
+      return;
+    }
+
+    // Verify no target cell is occupied (in duplicate mode, even the source gate counts as occupied)
+    const ignoreTxId = ctx.mode === 'move' ? ctx.transactionId : undefined;
+    const conflictingQubits = this.findConflictingQubits(targetQubits, destColumn, ignoreTxId);
+
+    if (conflictingQubits.length > 0) {
+      const conflicts = conflictingQubits.map(q => `q${q}`).join(', ');
+      this.triggerMoveError(
+        `Cannot place ${ctx.gateName} at Col ${destColumn} (${this.formatQubitsLabel(targetQubits)}): ${conflicts} already occupied.`
+      );
+      return;
+    }
+
+    if (ctx.mode === 'move') {
+      this.clearPlacedGateInstance(ctx.oldQubits, ctx.sourceColumn, ctx.transactionId);
+    }
+    this.placeConfiguredGateOnExactQubits(ctx.gateTemplate, targetQubits, destColumn);
+
+    const actionWord = ctx.mode === 'duplicate' ? 'Duplicated' : 'Moved';
+    this.cancelMovePlacedGate();
+    this.mensajeTemporal = `${actionWord} '${ctx.gateName}' to Col ${destColumn} (${this.formatQubitsLabel(targetQubits)}).`;
+    setTimeout(() => this.mensajeTemporal = '', 2500);
+  }
+
+  deletePlacedGateFromMenu() {
+    const { qubit, column } = this.placedGateContextMenu;
+    this.closePlacedGateMenu();
+    if (qubit >= 0 && column >= 0) {
+      this.removeGate(qubit, column);
+    }
+  }
+
+  editPlacedGateFromMenu() {
+    const { qubit, column } = this.placedGateContextMenu;
+    this.closePlacedGateMenu();
+    this.cancelMovePlacedGate();
+    if (!this.circuit || qubit < 0 || column < 0) return;
+
+    const placedGate = this.circuit.qubits[qubit]?.gates[column];
+    if (!placedGate || placedGate.name === 'I') return;
+
+    const sourceGate = this.resolveConfigurableSourceGate(placedGate);
+    if (!sourceGate) return;
+
+    const txId = (placedGate as any).transactionId || '';
+    const regs = txId ? this.gateRegistry.filter(r => r.transactionId === txId) : [];
+    const oldQubits = this.getPlacedGateQubits(placedGate, qubit);
+
+    const existingDslParams = (regs[0]?.dslParams || (placedGate as any).dslParams || {});
+    const editSeedGate = sourceGate.copy();
+    editSeedGate.qubits = oldQubits.length;
+    editSeedGate.dslParams = JSON.parse(JSON.stringify(existingDslParams));
+
+    this.editingPlacedGateContext = {
+      transactionId: txId,
+      column,
+      oldQubits,
+      originalGate: placedGate
+    };
+    this.currentStartQubit = oldQubits[0];
+    this.currentColumn = column;
+
+    this.openDslGatePlacementModal(editSeedGate);
+    this.dslPlacementName = placedGate.name || this.selectedDslGenericType;
+    this.temporalGateName = this.dslPlacementName;
+  }
+
+  private placeConfiguredGateOnExactQubits(configuredGate: EdGate, selectedQubits: number[], column: number) {
+    if (!this.circuit || selectedQubits.length === 0) return;
+    const selected = [...selectedQubits].sort((a, b) => a - b);
+
+    const maxQubit = selected[selected.length - 1];
+    if (maxQubit >= this.circuit.qubits.length) {
+      const requiredTotal = maxQubit + 1;
+      if (this.qubitsConfiguration) {
+        this.qubitsConfiguration.qubits = requiredTotal;
+        this.qubitsConfiguration.matrix = Array.from({ length: requiredTotal }, (_, i) => i);
+      }
+      this.circuit.resizeTo(requiredTotal);
+    }
+
+    const transactionId = `T-${Date.now()}-${++this.transactionSeq}`;
+    const groups: number[][] = [];
+    let currentGroup: number[] = [selected[0]];
+    for (let i = 1; i < selected.length; i++) {
+      if (selected[i] === selected[i - 1] + 1) {
+        currentGroup.push(selected[i]);
+      } else {
+        groups.push(currentGroup);
+        currentGroup = [selected[i]];
+      }
+    }
+    groups.push(currentGroup);
+
+    for (const group of groups) {
+      const uniqueGateId = `${transactionId}-${group[0]}`;
+      const gate = configuredGate.copy();
+      const mainQubit = group[0];
+      gate.qubits = group.length;
+      (gate as any).gateId = uniqueGateId;
+      (gate as any).transactionId = transactionId;
+      if ((configuredGate as any).dslParams) {
+        (gate as any).dslParams = JSON.parse(JSON.stringify((configuredGate as any).dslParams));
+      }
+
+      this.gateRegistry.push({
+        id: uniqueGateId,
+        name: gate.name!,
+        column,
+        qubits: group,
+        parentQubit: mainQubit,
+        transactionId,
+        dslParams: (gate as any).dslParams ? JSON.parse(JSON.stringify((gate as any).dslParams)) : undefined,
+        isGeneric: Boolean(gate.isGeneric || gate.isBasicGate || gate.isDslGeneric)
+      } as CircuitGate);
+
+      this.circuit.qubits[mainQubit].gates[column] = gate;
+      this.circuit.qubits[mainQubit].gates[column].targetQubits = group.slice(1);
+      this.circuit.qubits[mainQubit].gates[column].parentQubit = undefined;
+      this.circuit.qubits[mainQubit].gates[column].columnIndex = column;
+
+      for (let i = 1; i < group.length; i++) {
+        const q = group[i];
+        const filler = new EdGate('0', 1);
+        filler.parentQubit = mainQubit;
+        (filler as any).gateId = uniqueGateId;
+        (filler as any).transactionId = transactionId;
+        filler.columnIndex = column;
+        this.circuit.qubits[q].gates[column] = filler;
+      }
+    }
+
+    this.qubitsConsecutivos = groups.length === 1;
+    this.saveState();
+  }
+
   removeGate(qubit: number, column: number) {
     if (!this.circuit) return;
 
@@ -1026,6 +1596,10 @@ export class CircuitEditorComponent {
     if (!transactionId) {
       console.error("Clicked gate is missing the transaction ID.");
       return;
+    }
+
+    if (this.movingPlacedGateContext?.transactionId === transactionId) {
+      this.cancelMovePlacedGate();
     }
 
     const gatesToRemove = this.gateRegistry.filter(r => r.transactionId === transactionId);
@@ -1281,11 +1855,14 @@ export class CircuitEditorComponent {
 
     const available: number[] = [];
     const qubitsLength = this.circuit.qubits.length;
+    const ownedTxId = (this.reassigningPlacedGateContext && column === this.reassigningPlacedGateContext.sourceColumn)
+      ? this.reassigningPlacedGateContext.transactionId
+      : null;
 
     for (let i = 0; i < qubitsLength; i++) {
       const gate = this.circuit.qubits[i].gates[column];
 
-      if (gate && gate.name === "I") {
+      if (gate && (gate.name === 'I' || (ownedTxId && (gate as any).transactionId === ownedTxId))) {
         available.push(i);
       }
     }
@@ -1297,9 +1874,15 @@ export class CircuitEditorComponent {
   selectedColumn: number | null = null;
 
   openPlacementChoice(startQubit: number, column: number) {
+    this.closePlacedGateMenu();
+    if (this.movingPlacedGateContext) {
+      this.completeMovePlacedGate(startQubit, column);
+      return;
+    }
     if (!this.selectedGate) return;
 
     if ((this.selectedGate as any).isDslGeneric && !(this.selectedGate as any).isTemporal) {
+      this.editingPlacedGateContext = null;
       this.currentStartQubit = startQubit;
       this.currentColumn = column;
       this.openDslGatePlacementModal(this.selectedGate);
@@ -1382,6 +1965,8 @@ export class CircuitEditorComponent {
   }
 
   clearGrid(): void {
+    this.closePlacedGateMenu();
+    this.cancelMovePlacedGate();
     if (!this.hasGatesOnGrid() || !this.circuit || !this.circuit.qubits) {
       return;
     }
@@ -2031,7 +2616,29 @@ export class CircuitEditorComponent {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          this.dslTokenUsageList = parsed.filter((item: any) => !item?.token?.trim().startsWith('if('));
+          let migrated = false;
+          const merged = new Map<string, any>();
+          for (const rawItem of parsed) {
+            if (!rawItem?.token || rawItem.token.trim().startsWith('if(')) continue;
+            const isLegacyTensor = rawItem.token.trim() === '⊗' || rawItem.label === '⊗';
+            const item = isLegacyTensor
+              ? { ...rawItem, token: ' & ', label: '&', category: 'control' }
+              : rawItem;
+            if (isLegacyTensor) migrated = true;
+            const key = item.token.trim();
+            const prev = merged.get(key);
+            if (prev) {
+              prev.count += item.count || 0;
+              prev.lastUsed = Math.max(prev.lastUsed || 0, item.lastUsed || 0);
+              migrated = true;
+            } else {
+              merged.set(key, { ...item });
+            }
+          }
+          this.dslTokenUsageList = Array.from(merged.values());
+          if (migrated) {
+            this.saveDslTokenUsage();
+          }
           return;
         }
       }
@@ -2112,7 +2719,7 @@ export class CircuitEditorComponent {
 
   getDslTokenCategory(token: string): 'control' | 'basic' | 'block' {
     const t = token.trim();
-    if (t === '·' || t === '⊗' || t.startsWith('@') || t.startsWith('[ ]')) {
+    if (t === '·' || t === '&' || t.startsWith('@') || t.startsWith('[ ]')) {
       return 'control';
     }
     const baseName = t.split('(')[0].trim().toLowerCase();
@@ -2125,7 +2732,7 @@ export class CircuitEditorComponent {
   getDslTokenLabel(token: string): string {
     const t = token.trim();
     if (t === '·') return '·';
-    if (t === '⊗') return '⊗';
+    if (t === '&') return '&';
     if (t.startsWith('@')) return t;
     if (t.startsWith('[ ]{k}')) return '[ ]{k}';
     return t;
@@ -2136,8 +2743,8 @@ export class CircuitEditorComponent {
     if (expr.includes('·') || expr.includes('*')) {
       this.recordDslTokenUsage(' · ');
     }
-    if (expr.includes('⊗') || expr.includes('||')) {
-      this.recordDslTokenUsage(' ⊗ ');
+    if (expr.includes('&') || expr.includes('||')) {
+      this.recordDslTokenUsage(' & ');
     }
     if (expr.includes('@')) {
       this.recordDslTokenUsage(' @ [0, 1]');
@@ -2274,8 +2881,8 @@ export class CircuitEditorComponent {
     let nextExpr = expr;
     let nextCursor = end;
 
-    if (token === ' · ' || token === ' ⊗ ') {
-      if (beforeTrimmed && !/[·⊗=\[(]$/.test(beforeTrimmed)) {
+    if (token === ' · ' || token === ' & ') {
+      if (beforeTrimmed && !/[·&=\[(]$/.test(beforeTrimmed)) {
         const prefix = beforeTrimmed;
         const suffix = afterTrimmed;
         nextExpr = `${prefix}${token}${suffix}`;
@@ -2284,22 +2891,22 @@ export class CircuitEditorComponent {
         nextCursor = start;
       }
     } else if (token.trim().startsWith('@')) {
-      if (beforeTrimmed && !/[·⊗=\[(]$/.test(beforeTrimmed)) {
+      if (beforeTrimmed && !/[·&=\[(]$/.test(beforeTrimmed)) {
         const cleanToken = ' ' + token.trim();
-        const needsSpaceAfter = afterTrimmed.length > 0 && !/^[\s\]\)\}·⊗,]/.test(afterTrimmed);
+        const needsSpaceAfter = afterTrimmed.length > 0 && !/^[\s\]\)\}·&,]/.test(afterTrimmed);
         nextExpr = `${beforeTrimmed}${cleanToken}${needsSpaceAfter ? ' ' : (after.startsWith(' ') ? ' ' : '')}${afterTrimmed}`;
         nextCursor = beforeTrimmed.length + cleanToken.length;
       } else {
         nextCursor = start;
       }
     } else if (token.startsWith('[ ]{k}')) {
-      const needsDotBefore = beforeTrimmed.length > 0 && !/[·⊗=\[(]$/.test(beforeTrimmed);
+      const needsDotBefore = beforeTrimmed.length > 0 && !/[·&=\[(]$/.test(beforeTrimmed);
       const baseBefore = needsDotBefore ? beforeTrimmed : before;
       const prefix = needsDotBefore
         ? ' · '
         : (beforeTrimmed.length > 0 && !before.endsWith(' ') ? ' ' : '');
-      const needsDotAfter = afterTrimmed.length > 0 && !/^[\]\)\}·⊗|,@{]/.test(afterTrimmed);
-      const needsSpaceBeforeOp = !needsDotAfter && afterTrimmed.length > 0 && /^[·⊗|@]/.test(afterTrimmed) && !after.startsWith(' ');
+      const needsDotAfter = afterTrimmed.length > 0 && !/^[\]\)\}·&|,@{]/.test(afterTrimmed);
+      const needsSpaceBeforeOp = !needsDotAfter && afterTrimmed.length > 0 && /^[·&|@]/.test(afterTrimmed) && !after.startsWith(' ');
       const baseAfter = needsDotAfter ? afterTrimmed : after;
       const suffix = needsDotAfter ? ' · ' : (needsSpaceBeforeOp ? ' ' : '');
 
@@ -2313,13 +2920,13 @@ export class CircuitEditorComponent {
         nextCursor = baseBefore.length + prefix.length + 1;
       }
     } else {
-      const needsDotBefore = beforeTrimmed.length > 0 && !/[·⊗=\[(,]$/.test(beforeTrimmed);
+      const needsDotBefore = beforeTrimmed.length > 0 && !/[·&=\[(,]$/.test(beforeTrimmed);
       const baseBefore = needsDotBefore ? beforeTrimmed : before;
       const prefix = needsDotBefore
         ? ' · '
         : (beforeTrimmed.length > 0 && !before.endsWith(' ') ? ' ' : '');
-      const needsDotAfter = afterTrimmed.length > 0 && !/^[\]\)\}·⊗|,@{]/.test(afterTrimmed);
-      const needsSpaceBeforeOp = !needsDotAfter && afterTrimmed.length > 0 && /^[·⊗|@]/.test(afterTrimmed) && !after.startsWith(' ');
+      const needsDotAfter = afterTrimmed.length > 0 && !/^[\]\)\}·&|,@{]/.test(afterTrimmed);
+      const needsSpaceBeforeOp = !needsDotAfter && afterTrimmed.length > 0 && /^[·&|@]/.test(afterTrimmed) && !after.startsWith(' ');
       const baseAfter = needsDotAfter ? afterTrimmed : after;
       const suffix = needsDotAfter ? ' · ' : (needsSpaceBeforeOp ? ' ' : '');
 
@@ -2400,7 +3007,9 @@ export class CircuitEditorComponent {
     edGate.isDslGeneric = true;
     edGate.type = 'generic';
     edGate.dslType = cleanName;
-    edGate.dslExpression = this.newDslGateExpression;
+    const normalizedExpr = (this.newDslGateExpression || '').trim().replace(/⊗/g, '&');
+    this.newDslGateExpression = normalizedExpr;
+    edGate.dslExpression = normalizedExpr || undefined;
     (edGate as any).isFunction = true;
 
     // Registrar los tokens utilizados en el historial de uso frecuente
@@ -2752,7 +3361,16 @@ export class CircuitEditorComponent {
     return this.computeMinQubitsForGate(this.editingTemporalGate, this.editingTemporalParamSpecs);
   }
 
+  get maxPlacementQubits(): number {
+    return Math.max(
+      16,
+      this.qubitsConfiguration?.qubits || 0,
+      this.circuit?.qubits?.length || 0
+    );
+  }
+
   onPlacementParamsChange(): void {
+    this.dslPlacementError = '';
     this.dslPlacementQubits = this.clampParamValues(
       this.placementParamSpecs,
       this.placementParamValues,
@@ -2996,7 +3614,7 @@ export class CircuitEditorComponent {
     this.selectedDslGenericType = (gate as any).dslType || gate.name || '';
     this.placementParamSpecs = this.dslService.extractGateParameters(gate, this.getAllDbGates());
 
-    const fallbackQubits = gate.qubits && gate.qubits > 0 && gate.qubits <= 32 ? gate.qubits : 4;
+    const fallbackQubits = gate.qubits && gate.qubits > 0 && gate.qubits <= this.maxPlacementQubits ? gate.qubits : 4;
     this.placementParamValues = this.initParamValues(
       this.placementParamSpecs,
       (gate as any)?.dslParams || {},
@@ -3015,6 +3633,7 @@ export class CircuitEditorComponent {
     this.dslPlacementName = this.selectedDslGenericType;
     this.saveAsTemporalGate = false;
     this.temporalGateName = this.dslPlacementName;
+    this.dslPlacementError = '';
     this.showDslPlacementModal = true;
   }
 
@@ -3070,6 +3689,35 @@ export class CircuitEditorComponent {
       this.temporalGateName = '';
     }
 
+    // If editing an already-placed gate on the grid, update it in place without requiring re-placement
+    if (this.editingPlacedGateContext) {
+      const ctx = this.editingPlacedGateContext;
+      const targetQubits = n === ctx.oldQubits.length
+        ? ctx.oldQubits
+        : Array.from({ length: n }, (_, idx) => ctx.oldQubits[0] + idx);
+
+      const conflictingQubits = this.findConflictingQubits(targetQubits, ctx.column, ctx.transactionId);
+
+      if (conflictingQubits.length > 0) {
+        const conflicts = conflictingQubits.map(q => `q${q}`).join(', ');
+        this.dslPlacementError =
+          `Cannot resize ${gateName} to ${n} qubits in Col ${ctx.column}: ${conflicts} already occupied by another gate.`;
+        return;
+      }
+      this.dslPlacementError = '';
+
+      this.clearPlacedGateInstance(ctx.oldQubits, ctx.column, ctx.transactionId);
+      this.placeConfiguredGateOnExactQubits(configuredGate, targetQubits, ctx.column);
+
+      this.editingPlacedGateContext = null;
+      this.showDslPlacementModal = false;
+      this.currentStartQubit = null;
+      this.currentColumn = null;
+      this.mensajeTemporal = `Gate '${gateName}' updated on grid.`;
+      setTimeout(() => this.mensajeTemporal = '', 2500);
+      return;
+    }
+
     this.selectedGate = configuredGate;
     this.showDslPlacementModal = false;
 
@@ -3095,6 +3743,8 @@ export class CircuitEditorComponent {
 
   cancelDslPlacement() {
     this.showDslPlacementModal = false;
+    this.editingPlacedGateContext = null;
+    this.dslPlacementError = '';
   }
 
   // --- MÉTODOS PARA PUERTAS TEMPORALES (TEMPORAL GATES) ---

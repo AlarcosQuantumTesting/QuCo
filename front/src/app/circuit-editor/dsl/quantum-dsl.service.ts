@@ -151,10 +151,10 @@ export class QuantumDslService {
       {
         id: 'starter_split_ancilla',
         requiredGates: ['H', 'X', 'M'],
-        label: 'Split Register + Ancilla  (H(n - 1) ⊗ X(1) · H(n) · M(n - 1))',
+        label: 'Split Register + Ancilla  (H(n - 1) & X(1) · H(n) · M(n - 1))',
         gateName: 'AncillaPrep',
         description: 'Applies H on n-1 qubits and X on the ancilla qubit in parallel',
-        rhs: 'H(n - 1) ⊗ X(1) · H(n) · M(n - 1)'
+        rhs: 'H(n - 1) & X(1) · H(n) · M(n - 1)'
       },
       {
         id: 'starter_phase_kickback',

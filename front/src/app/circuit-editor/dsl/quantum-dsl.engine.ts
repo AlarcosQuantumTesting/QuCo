@@ -256,7 +256,7 @@ export class QuantumDslEngine {
   /**
    * Generates a parameterized Qiskit Python function `def get<GateName>(...)` from a DSL AST.
    * Supports reserved total qubits `n`, arbitrary sub-register sizes (`H(m)`, `H(n - 1)`),
-   * tensor products (`⊗` / `||`), explicit target qubit wires (`@ [0, 2]`, `@ [0..m-1]`, `@ [qs]`),
+   * tensor products (`&` / `||`), explicit target qubit wires (`@ [0, 2]`, `@ [0..m-1]`, `@ [qs]`),
    * and repetition loops (`[ ... ]{k}`).
    */
   public generateGenericGatePythonCode(ast: ASTNode, gateName: string, dbGates: EdGate[] = []): string {
@@ -1421,8 +1421,8 @@ export class QuantumDslEngine {
 
           const span = parseContiguousSpan(wireExpr);
           if (span && activeTensorEnd !== null && span.start === activeTensorEnd && ops.length > 0) {
-            // Contiguous partition continuing previous operation -> reconstruct tensor product `⊗`
-            ops[ops.length - 1] = `${ops[ops.length - 1]} ⊗ ${callDsl}`;
+            // Contiguous partition continuing previous operation -> reconstruct tensor product `&`
+            ops[ops.length - 1] = `${ops[ops.length - 1]} & ${callDsl}`;
             activeTensorEnd = span.end === RESERVED_QUBITS_VAR ? null : span.end;
           } else {
             const suffix = formatWireTargetSuffix(wireExpr, firstArg);

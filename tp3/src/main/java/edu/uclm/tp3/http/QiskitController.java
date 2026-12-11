@@ -115,6 +115,16 @@ public class QiskitController {
 			code.setType(code.isGeneric() ? "generic" : "custom");
 		}
 
+		if (info.containsKey("dslExpression") || info.containsKey("dsl_expression")) {
+			Object exprObj = info.containsKey("dslExpression") ? info.get("dslExpression") : info.get("dsl_expression");
+			String exprStr = exprObj != null ? exprObj.toString().trim().replace("⊗", "&") : "";
+			code.setDslExpression(exprStr.isEmpty() ? null : exprStr);
+		} else {
+			this.qiskitCodeDao.findById(code.getName())
+					.map(QiskitCode::getDslExpression)
+					.ifPresent(code::setDslExpression);
+		}
+
 		return this.qiskitCodeDao.save(code);
 	}
 

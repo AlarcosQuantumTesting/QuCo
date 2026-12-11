@@ -17,6 +17,8 @@ public class QiskitCode {
     private boolean isGeneric;
     @Column(length = 50)
     private String type;
+    @Column(name = "dsl_expression", columnDefinition = "TEXT")
+    private String dslExpression;
     
     public String getName() {
         return name;
@@ -67,5 +69,13 @@ public class QiskitCode {
 
     public void setQubits(Integer qubits) {
         this.qubits = qubits;
+    }
+
+    public String getDslExpression() {
+        return dslExpression;
+    }
+
+    public void setDslExpression(String dslExpression) {
+        this.dslExpression = dslExpression;
     }
 }

@@ -6,4 +6,5 @@ export class QiskitCode {
     lines : string[] = []
     qubits : number = 0
     type? : string
+    dslExpression? : string | null
 }

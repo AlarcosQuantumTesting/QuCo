@@ -19,6 +19,8 @@ export class QiskitService {
     code.isFunction = (gate as any).isFunction ?? ((gate.code || '').includes('def ') || Boolean(gate.isDslGeneric));
     code.isGeneric = Boolean(gate.isGeneric ?? gate.isDslGeneric ?? false);
     code.type = gate.type || (code.isGeneric ? 'generic' : 'custom');
+    const cleanExpr = (gate.dslExpression || '').trim().replace(/⊗/g, '&');
+    code.dslExpression = cleanExpr ? cleanExpr : null;
     return this.client.post<any>(environment.tp3Url + 'qiskit/saveCode', code);
   }
 

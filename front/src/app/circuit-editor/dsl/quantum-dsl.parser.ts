@@ -5,7 +5,7 @@ export type TokenType =
   | 'NUMBER'
   | 'STRING'
   | 'DOT'       // · or • or *
-  | 'TENSOR'    // ⊗ or ||
+  | 'TENSOR'    // & or ||
   | 'AT'        // @
   | 'DOTDOT'    // ..
   | 'LBRACKET'  // [
@@ -44,7 +44,7 @@ export class QuantumDslLexer {
 
       if (char === '·' || char === '•' || char === '*') {
         tokens.push({ type: 'DOT', value: char, pos: this.pos++ });
-      } else if (char === '⊗') {
+      } else if (char === '&') {
         tokens.push({ type: 'TENSOR', value: char, pos: this.pos++ });
       } else if (char === '|' && this.input[this.pos + 1] === '|') {
         tokens.push({ type: 'TENSOR', value: '||', pos: this.pos });
