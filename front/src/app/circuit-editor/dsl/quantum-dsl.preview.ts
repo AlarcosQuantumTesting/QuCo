@@ -417,6 +417,10 @@ export class QuantumDslPreviewBuilder {
       return false;
     }
     if (dbGate.isBasicGate === true || gateType === 'genericbasic') {
+      const basicCode = (dbGate.code || '').toLowerCase();
+      if (basicCode.includes('qiskit.circuit.library') && !basicCode.includes('.control(')) {
+        return false;
+      }
       return true;
     }
 
@@ -752,9 +756,9 @@ export class QuantumDslPreviewBuilder {
       if (emitted.length > 0) return emitted;
     }
 
-    // 3. Atomic Controlled / Multi-controlled Basic Gate (CX, CY, CZ, CH, CCX, MCX, MCP)
+    // 3. Atomic Controlled / Multi-controlled Basic Gate (CX, CY, CZ, CH, CCX, MCX, MCP, CRY, CRX, CRZ, CP)
     const hasControlSpecs = specs.some(s => s.kind === 'controls') && specs.some(s => s.kind === 'controlled');
-    const isPrimitiveControlled = /\.(cx|cy|cz|ch|ccx|mcx|mcp|mcrz)\s*\(/.test(code);
+    const isPrimitiveControlled = /\.(cx|cy|cz|ch|ccx|mcx|mcp|mcrz|cry|crx|crz|cp)\s*\(/.test(code);
     if ((hasControlSpecs || isPrimitiveControlled) && wires.length >= 2) {
       // 3a. Loop-based 2- or 3-qubit controlled ladder in DB code (e.g. `for i in range(n - 1): U.cx(i, i + 1)`)
       const ccxMatch = code.match(/\.ccx\s*\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)/);
@@ -859,7 +863,7 @@ export class QuantumDslPreviewBuilder {
           const t = this.evalBodyWire(twoCtrlMatch[3], wires) ?? wires[wires.length - 1];
           controls = [c];
           controlled = t;
-        } else if (code.includes('.mcp(') || code.includes('.mcx(')) {
+        } else if (code.includes('.mcp(') || code.includes('.mcx(') || code.includes('.control(')) {
           controls = wires.filter(w => w !== controlled);
         } else {
           controls = [wires[0]];
@@ -944,8 +948,17 @@ export class QuantumDslPreviewBuilder {
         targetBoxLabel: singleCtrlSuffix
       };
     }
-    if (!opKind && (lowerCode.includes('.mcp(') || hasControlSpecs)) {
+    if (!opKind && (lowerCode.includes('.mcp(') || lowerCode.includes('.cp(') || hasControlSpecs)) {
       return { targetStyle: 'phase', targetBoxLabel: phaseLabel ? `P(${phaseLabel})` : 'P' };
+    }
+    if (opKind === 'cry' || (!opKind && lowerCode.includes('.cry('))) {
+      return { targetStyle: 'box', targetBoxLabel: 'Ry' };
+    }
+    if (opKind === 'crx' || (!opKind && lowerCode.includes('.crx('))) {
+      return { targetStyle: 'box', targetBoxLabel: 'Rx' };
+    }
+    if (opKind === 'crz' || (!opKind && lowerCode.includes('.crz('))) {
+      return { targetStyle: 'box', targetBoxLabel: 'Rz' };
     }
     if (opKind === 'ch' || (!opKind && lowerCode.includes('.ch('))) {
       return { targetStyle: 'box', targetBoxLabel: 'H' };

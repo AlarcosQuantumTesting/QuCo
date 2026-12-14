@@ -8,4 +8,5 @@ export class QiskitCode {
     type? : string
     dslExpression? : string
     createdBy? : string
+    dslExpression? : string | null
 }

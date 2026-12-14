@@ -23,6 +23,8 @@ export class QiskitService {
       code.dslExpression = (gate.dslExpression || '').trim();
     }
     code.createdBy = gate.createdBy || localStorage.getItem('gateAuthor') || localStorage.getItem('userEmail') || undefined;
+    const cleanExpr = (gate.dslExpression || '').trim().replace(/⊗/g, '&');
+    code.dslExpression = cleanExpr ? cleanExpr : null;
     return this.client.post<any>(environment.tp3Url + 'qiskit/saveCode', code);
   }
 

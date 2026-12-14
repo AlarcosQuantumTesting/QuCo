@@ -1,5 +1,7 @@
 package edu.uclm.tp3.common.model;
 
+import java.time.LocalDateTime;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -11,7 +13,7 @@ public class QiskitCode {
     @Column(length = 1000)
     private String description;
     private boolean isFunction;
-    @Column(columnDefinition = "TEXT")
+    @Column(columnDefinition = "MEDIUMTEXT")
     private String code;
     private Integer qubits;
     private boolean isGeneric;
@@ -23,6 +25,12 @@ public class QiskitCode {
     /** Email of the user who created the gate (null for built-in or legacy gates). */
     @Column(name = "created_by", length = 255)
     private String createdBy;
+    @Column(name = "dsl_expression", columnDefinition = "TEXT")
+    private String dslExpression;
+    @Column(name = "created_at", insertable = false, updatable = false)
+    private LocalDateTime createdAt;
+    @Column(name = "updated_at", insertable = false, updatable = false)
+    private LocalDateTime updatedAt;
     
     public String getName() {
         return name;
@@ -89,5 +97,21 @@ public class QiskitCode {
 
     public void setCreatedBy(String createdBy) {
         this.createdBy = createdBy;
+    }
+
+    public String getDslExpression() {
+        return dslExpression;
+    }
+
+    public void setDslExpression(String dslExpression) {
+        this.dslExpression = dslExpression;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
     }
 }
