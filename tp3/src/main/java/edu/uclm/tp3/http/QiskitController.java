@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -165,30 +166,20 @@ public class QiskitController {
 
 		Optional<QiskitCode> existing = this.qiskitCodeDao.findById(code.getName());
 
-		// DSL expression: an explicit value (even empty) replaces it; if absent, keep the stored one
-		if (info.containsKey("dslExpression")) {
-			Object expr = info.get("dslExpression");
-			String exprStr = expr != null ? expr.toString().trim() : "";
-			code.setDslExpression(exprStr.isEmpty() ? null : exprStr);
-		} else {
-			existing.ifPresent(e -> code.setDslExpression(e.getDslExpression()));
-		}
-
-		// Creator: the original creator is kept when the gate is edited
-		if (existing.isPresent() && existing.get().getCreatedBy() != null && !existing.get().getCreatedBy().isBlank()) {
-			code.setCreatedBy(existing.get().getCreatedBy());
-		} else if (info.get("createdBy") != null && !info.get("createdBy").toString().isBlank()) {
-			code.setCreatedBy(info.get("createdBy").toString().trim());
-		}
-
+		// DSL expression: explicit value (even empty) replaces it and normalizes legacy ⊗ -> &; if absent, keep stored one
 		if (info.containsKey("dslExpression") || info.containsKey("dsl_expression")) {
 			Object exprObj = info.containsKey("dslExpression") ? info.get("dslExpression") : info.get("dsl_expression");
 			String exprStr = exprObj != null ? exprObj.toString().trim().replace("⊗", "&") : "";
 			code.setDslExpression(exprStr.isEmpty() ? null : exprStr);
 		} else {
-			this.qiskitCodeDao.findById(code.getName())
-					.map(QiskitCode::getDslExpression)
-					.ifPresent(code::setDslExpression);
+			existing.map(QiskitCode::getDslExpression).ifPresent(code::setDslExpression);
+		}
+
+		// Creator: keep the original creator when an existing gate is edited
+		if (existing.isPresent() && existing.get().getCreatedBy() != null && !existing.get().getCreatedBy().isBlank()) {
+			code.setCreatedBy(existing.get().getCreatedBy());
+		} else if (info.get("createdBy") != null && !info.get("createdBy").toString().isBlank()) {
+			code.setCreatedBy(info.get("createdBy").toString().trim());
 		}
 
 		QiskitCode saved = this.qiskitCodeDao.saveAndFlush(code);
@@ -255,7 +246,7 @@ public class QiskitController {
 	}
 
 	@GetMapping("/getGatesByCreator")
-	public List<QiskitCode> getGatesByCreator(@org.springframework.web.bind.annotation.RequestParam String email) {
+	public List<QiskitCode> getGatesByCreator(@RequestParam String email) {
 		return this.qiskitCodeDao.findByCreatedByIgnoreCase(email);
 	}
 

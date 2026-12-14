@@ -19,9 +19,6 @@ export class QiskitService {
     code.isFunction = (gate as any).isFunction ?? ((gate.code || '').includes('def ') || Boolean(gate.isDslGeneric));
     code.isGeneric = Boolean(gate.isGeneric ?? gate.isDslGeneric ?? false);
     code.type = gate.type || (code.isGeneric ? 'generic' : 'custom');
-    if (gate.isDslGeneric || code.type === 'generic') {
-      code.dslExpression = (gate.dslExpression || '').trim();
-    }
     code.createdBy = gate.createdBy || localStorage.getItem('gateAuthor') || localStorage.getItem('userEmail') || undefined;
     const cleanExpr = (gate.dslExpression || '').trim().replace(/⊗/g, '&');
     code.dslExpression = cleanExpr ? cleanExpr : null;

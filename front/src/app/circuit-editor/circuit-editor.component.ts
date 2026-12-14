@@ -43,15 +43,15 @@ export class CircuitEditorComponent {
     qubitsLabel: string;
     canEdit: boolean;
   } = {
-    visible: false,
-    x: 0,
-    y: 0,
-    qubit: -1,
-    column: -1,
-    gateName: '',
-    qubitsLabel: '',
-    canEdit: false
-  };
+      visible: false,
+      x: 0,
+      y: 0,
+      qubit: -1,
+      column: -1,
+      gateName: '',
+      qubitsLabel: '',
+      canEdit: false
+    };
 
   editingPlacedGateContext: {
     transactionId: string;
@@ -246,6 +246,9 @@ export class CircuitEditorComponent {
   gatePaletteView: 'buttons' | 'tree' =
     localStorage.getItem('gatePaletteView') === 'tree' ? 'tree' : 'buttons';
 
+  /** When true (default), tree view nests sub-gates inside their parent trees instead of repeating them at top level. */
+  treeRootsOnly: boolean = localStorage.getItem('gateTreeRootsOnly') !== 'false';
+
   /** Expanded tree nodes, keyed by their path (e.g. "generic/Grover/Oracle"). */
   expandedTreeNodes = new Set<string>();
 
@@ -254,6 +257,11 @@ export class CircuitEditorComponent {
   setGatePaletteView(view: 'buttons' | 'tree'): void {
     this.gatePaletteView = view;
     localStorage.setItem('gatePaletteView', view);
+  }
+
+  toggleTreeRootsOnly(): void {
+    this.treeRootsOnly = !this.treeRootsOnly;
+    localStorage.setItem('gateTreeRootsOnly', String(this.treeRootsOnly));
   }
 
   isTreeNodeExpanded(path: string): boolean {
@@ -269,6 +277,38 @@ export class CircuitEditorComponent {
     }
   }
 
+  expandAllTreeNodes(): void {
+    const sections: { prefix: string; gates: EdGate[] }[] = [
+      { prefix: 'user', gates: this.paletteUserGates },
+      { prefix: 'basic', gates: this.paletteBasicGates },
+      { prefix: 'generic', gates: this.paletteGenericGates },
+      { prefix: 'temporal', gates: this.paletteTemporalGates }
+    ];
+    const expandRecursive = (gate: EdGate, path: string, ancestors: string[]): void => {
+      if (!this.hasGateTreeChildren(gate)) return;
+      this.expandedTreeNodes.add(path);
+      for (const child of this.getGateTreeChildren(gate, ancestors)) {
+        if (child.gate && !child.cyclic && this.hasGateTreeChildren(child.gate)) {
+          expandRecursive(child.gate, `${path}/${child.name}`, [...ancestors, child.name]);
+        }
+      }
+    };
+    for (const section of sections) {
+      for (const root of this.getTreeSectionRoots(section.gates)) {
+        const rootName = root.name || '';
+        expandRecursive(root, `${section.prefix}/${rootName}`, [rootName]);
+      }
+    }
+  }
+
+  collapseAllTreeNodes(): void {
+    this.expandedTreeNodes.clear();
+  }
+
+  get hasExpandedTreeNodes(): boolean {
+    return this.expandedTreeNodes.size > 0;
+  }
+
   /** Names of the gates invoked in a gate's DSL expression, in order of first appearance. */
   private getGateChildNames(gate: EdGate): string[] {
     const expr = (gate.dslExpression || '').trim();
@@ -281,7 +321,7 @@ export class CircuitEditorComponent {
     const visit = (node: any): void => {
       if (!node || typeof node !== 'object') return;
       if (Array.isArray(node)) { node.forEach(visit); return; }
-      if (node.type === 'CALL' && typeof node.name === 'string' && !names.includes(node.name)) {
+      if (node.type === 'CALL' && typeof node.name === 'string' && node.name !== 'I' && !names.includes(node.name)) {
         names.push(node.name);
       }
       Object.values(node).forEach(visit);
@@ -293,6 +333,81 @@ export class CircuitEditorComponent {
     }
     this.gateChildrenCache.set(cacheKey, names);
     return names;
+  }
+
+  getGateChildCount(gate: EdGate): number {
+    return this.getGateChildNames(gate).length;
+  }
+
+  getGateTreeKind(gate?: EdGate): 'composite' | 'code' | 'basic' | 'user' | 'temporal' | 'missing' {
+    if (!gate) return 'missing';
+    if ((gate as any).isTemporal) return 'temporal';
+    if (gate.isBasicGate) return 'basic';
+    if (this.hasGateTreeChildren(gate)) return 'composite';
+    if (this.isGenericDslGate(gate)) return 'code';
+    return 'user';
+  }
+
+  private partitionTreeSection(gates: EdGate[]): { roots: EdGate[]; leaves: EdGate[] } {
+    const composites: EdGate[] = [];
+    const leaves: EdGate[] = [];
+    for (const g of gates) {
+      if (this.hasGateTreeChildren(g)) {
+        composites.push(g);
+      } else {
+        leaves.push(g);
+      }
+    }
+    if (!this.treeRootsOnly || this.isPaletteFiltered || composites.length === 0) {
+      return { roots: composites, leaves };
+    }
+
+    const referencedByOther = new Set<string>();
+    const byName = new Map<string, EdGate>();
+    for (const g of composites) {
+      const parentKey = (g.name || '').toLowerCase();
+      byName.set(parentKey, g);
+      for (const childName of this.getGateChildNames(g)) {
+        const childKey = childName.toLowerCase();
+        if (childKey !== parentKey) {
+          referencedByOther.add(childKey);
+        }
+      }
+    }
+
+    const roots = composites.filter(g => !referencedByOther.has((g.name || '').toLowerCase()));
+
+    // Ensure composite gates trapped in a mutual cycle still appear as roots
+    const reachable = new Set<string>();
+    const queue = [...roots];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      const key = (curr.name || '').toLowerCase();
+      if (reachable.has(key)) continue;
+      reachable.add(key);
+      for (const childName of this.getGateChildNames(curr)) {
+        const next = byName.get(childName.toLowerCase());
+        if (next && !reachable.has(childName.toLowerCase())) {
+          queue.push(next);
+        }
+      }
+    }
+    for (const g of composites) {
+      if (!reachable.has((g.name || '').toLowerCase())) {
+        roots.push(g);
+      }
+    }
+
+    const standaloneLeaves = leaves.filter(g => !referencedByOther.has((g.name || '').toLowerCase()));
+    return { roots, leaves: standaloneLeaves };
+  }
+
+  getTreeSectionRoots(gates: EdGate[]): EdGate[] {
+    return this.partitionTreeSection(gates).roots;
+  }
+
+  getTreeSectionLeaves(gates: EdGate[]): EdGate[] {
+    return this.partitionTreeSection(gates).leaves;
   }
 
   private findPaletteGateByName(name: string): EdGate | undefined {
@@ -496,9 +611,6 @@ export class CircuitEditorComponent {
           (edGate as any).isFunction = g.function ?? g.isFunction;
           edGate.type = g.type || (isBasic ? 'genericBasic' : (edGate.isGeneric ? 'generic' : 'custom'));
           edGate.createdBy = g.createdBy || undefined;
-          if (g.dslExpression && String(g.dslExpression).trim()) {
-            edGate.dslExpression = String(g.dslExpression).trim();
-          }
 
           if (isBasic) {
             edGate.isGeneric = true;
@@ -614,7 +726,6 @@ export class CircuitEditorComponent {
     const storedMap = this.loadStoredDslExpressions();
     for (const dg of this.dslGenericGates) {
       // The expression stored in the database wins over the local cache and decompilation
-      if (dg.dslExpression && dg.dslExpression.trim()) continue;
       const dbExpr = (dg.dslExpression || '').trim().replace(/⊗/g, '&');
       if (dbExpr) {
         dg.dslExpression = dbExpr;
@@ -2894,9 +3005,9 @@ export class CircuitEditorComponent {
       count: number;
       lastUsed: number;
     }> = [
-      { token: ' · ', label: '·', category: 'control', count: 1, lastUsed: now },
-      { token: '[ ]{k}', label: '[ ]{k}', category: 'control', count: 1, lastUsed: now - 1000 }
-    ];
+        { token: ' · ', label: '·', category: 'control', count: 1, lastUsed: now },
+        { token: '[ ]{k}', label: '[ ]{k}', category: 'control', count: 1, lastUsed: now - 1000 }
+      ];
 
     let offset = 2000;
     for (const bg of (this.basicGates || []).slice(0, 5)) {

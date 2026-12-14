@@ -102,40 +102,80 @@
                             <button (click)="gatesModal = true" title="See gates" class="btn-toggle-createExp" style="cursor: pointer;"><i class="fa fa-edit" style="cursor: pointer;"></i></button>
                           </div>
                         </div> -->
-          <div class="gate-view-toggle" role="group" aria-label="Gate palette view">
-            <button type="button" [class.active]="gatePaletteView === 'buttons'" (click)="setGatePaletteView('buttons')"
-              title="Show gates as buttons">
-              <i class="fa fa-th"></i> Buttons
-            </button>
-            <button type="button" [class.active]="gatePaletteView === 'tree'" (click)="setGatePaletteView('tree')"
-              title="Show gates as a tree (generic gates expand into the gates they use)">
-              <i class="fa fa-sitemap"></i> Tree
-            </button>
-          </div>
-          <div class="gate-palette-filters">
-            <div class="gate-palette-search">
-              <i class="fa fa-search"></i>
-              <input type="text" [(ngModel)]="paletteSearch" placeholder="Search gates..."
-                title="Search by name, description or creator">
+          <div class="gate-palette-toolbar">
+            <div class="gate-palette-toolbar-top">
+              <div class="gate-view-toggle" role="group" aria-label="Gate palette view">
+                <button type="button" [class.active]="gatePaletteView === 'buttons'"
+                  (click)="setGatePaletteView('buttons')" title="Show gates as buttons">
+                  <i class="fa fa-th"></i>
+                  <span>Buttons</span>
+                </button>
+                <button type="button" [class.active]="gatePaletteView === 'tree'" (click)="setGatePaletteView('tree')"
+                  title="Show gates as a dependency tree">
+                  <i class="fa fa-sitemap"></i>
+                  <span>Tree</span>
+                </button>
+              </div>
+              <div class="gate-palette-toolbar-right">
+                <div class="gate-tree-controls" *ngIf="gatePaletteView === 'tree'">
+                  <button type="button" class="gate-tree-ctrl-btn" [class.active]="treeRootsOnly"
+                    (click)="toggleTreeRootsOnly()"
+                    [title]="treeRootsOnly ? 'Showing top-level root trees (click to show all gates flat)' : 'Showing all gates flat (click to group under root trees)'">
+                    <i class="fa" [ngClass]="treeRootsOnly ? 'fa-project-diagram' : 'fa-list-ul'"></i>
+                    <span>{{ treeRootsOnly ? 'Roots' : 'All' }}</span>
+                  </button>
+                  <button type="button" class="gate-tree-ctrl-icon"
+                    (click)="hasExpandedTreeNodes ? collapseAllTreeNodes() : expandAllTreeNodes()"
+                    [title]="hasExpandedTreeNodes ? 'Collapse all tree branches' : 'Expand all tree branches'"
+                    [attr.aria-label]="hasExpandedTreeNodes ? 'Collapse all tree branches' : 'Expand all tree branches'">
+                    <i class="fa" [ngClass]="hasExpandedTreeNodes ? 'fa-compress-alt' : 'fa-expand-alt'"></i>
+                  </button>
+                </div>
+                <button type="button" class="gate-palette-clear-pill" *ngIf="isPaletteFiltered"
+                  (click)="clearPaletteFilters()" title="Clear search and creator filter">
+                  <i class="fa fa-times"></i>
+                  <span>Clear</span>
+                </button>
+              </div>
             </div>
-            <select [(ngModel)]="paletteCreatorFilter"
-              title="Filter user and generic gates by creator (basic and temporal gates are not affected)">
-              <option value="">All creators</option>
-              <option value="__mine__" [disabled]="!userEmail">My gates</option>
-              <option value="__none__">Unknown creator</option>
-              <option *ngFor="let c of paletteCreators" [value]="c">{{ c }}</option>
-            </select>
-            <button type="button" class="gate-palette-clear" *ngIf="isPaletteFiltered" (click)="clearPaletteFilters()"
-              title="Clear search and filter"><i class="fa fa-times"></i></button>
+            <div class="gate-palette-filters">
+              <div class="gate-palette-search">
+                <i class="fa fa-search gate-palette-search-icon"></i>
+                <input type="text" [(ngModel)]="paletteSearch" placeholder="Search gates..."
+                  aria-label="Search gates by name, description or author"
+                  title="Search by name, description or author">
+                <button type="button" class="gate-palette-search-clear" *ngIf="paletteSearch"
+                  (click)="paletteSearch = ''" aria-label="Clear search" title="Clear search">
+                  <i class="fa fa-times"></i>
+                </button>
+              </div>
+              <div class="gate-palette-creator-select">
+                <i class="fa fa-user gate-palette-select-icon"></i>
+                <select [(ngModel)]="paletteCreatorFilter" aria-label="Filter gates by author"
+                  title="Filter user and generic gates by author (basic and temporal gates are not affected)">
+                  <option value="">All authors</option>
+                  <option value="__mine__" [disabled]="!userEmail && !gateAuthor.trim()">My gates</option>
+                  <option value="__none__">Unknown author</option>
+                  <option *ngFor="let c of paletteCreators" [value]="c">{{ c }}</option>
+                </select>
+              </div>
+            </div>
           </div>
           <div class="gates-container">
             <div class="gates-section">
               <div class="gate-category-title">
-                <span class="gate-section-toggle" (click)="toggleGateSection('user')"
+                <button type="button" class="gate-section-toggle" (click)="toggleGateSection('user')"
+                  [attr.aria-expanded]="!collapsedGateSections['user']"
                   [title]="collapsedGateSections['user'] ? 'Show user concrete gates' : 'Hide user concrete gates'">
-                  <i class="fa" [ngClass]="collapsedGateSections['user'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
-                  User concrete gates
-                </span>
+                  <span>User concrete gates</span>
+                  <span class="gate-section-count"
+                    [class.filtered]="isPaletteFiltered && paletteUserGates.length !== userOnlyCustomizedGates.length">
+                    {{ isPaletteFiltered ? (paletteUserGates.length + '/' + userOnlyCustomizedGates.length) :
+                    userOnlyCustomizedGates.length }}
+                  </span>
+                  <i class="fa fa-chevron-down gate-section-chevron"
+                    [class.collapsed]="collapsedGateSections['user']"></i>
+                </button>
                 <div class="gate-title-actions">
                   <button (click)="gatesModal = true" title="Manage user concrete gates" class="btn-toggle-createExp">
                     <i class="fa fa-edit"></i>
@@ -146,33 +186,36 @@
                 </div>
               </div>
               <ng-container *ngIf="!collapsedGateSections['user']">
-              <div *ngIf="paletteUserGates.length === 0" class="no-user-gates">
-                {{ isPaletteFiltered ? 'No matching gates' : 'No user gates yet' }}
-              </div>
-              <ng-container *ngIf="gatePaletteView === 'tree' && paletteUserGates.length > 0">
-                <ul class="gate-tree">
-                  <ng-container *ngFor="let g of paletteUserGates">
-                    <ng-container
-                      *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: 'user/' + g.name, ancestors: [g.name], cyclic: false }"></ng-container>
-                  </ng-container>
-                </ul>
-              </ng-container>
-              <div class="gate-buttons" *ngIf="paletteUserGates.length > 0 && gatePaletteView === 'buttons'">
-                <button *ngFor="let cg of paletteUserGates" (click)="selectGate(cg)"
-                  [ngClass]="{'selected-gate': selectedGate === cg}" class="gate-btn" [title]="gateTooltip(cg)">
-                  {{ cg.name }}
-                </button>
-              </div>
+                <div *ngIf="paletteUserGates.length === 0" class="no-user-gates">
+                  {{ isPaletteFiltered ? 'No matching gates' : 'No user gates yet' }}
+                </div>
+                <ng-container *ngIf="gatePaletteView === 'tree' && paletteUserGates.length > 0">
+                  <ng-container
+                    *ngTemplateOutlet="gateTreeSection; context: { $implicit: paletteUserGates, prefix: 'user' }"></ng-container>
+                </ng-container>
+                <div class="gate-buttons" *ngIf="paletteUserGates.length > 0 && gatePaletteView === 'buttons'">
+                  <button *ngFor="let cg of paletteUserGates" (click)="selectGate(cg)"
+                    [ngClass]="{'selected-gate': selectedGate === cg}" class="gate-btn" [title]="gateTooltip(cg)">
+                    {{ cg.name }}
+                  </button>
+                </div>
               </ng-container>
             </div>
 
             <div class="gates-section">
               <div class="gate-category-title">
-                <span class="gate-section-toggle" (click)="toggleGateSection('basic')"
+                <button type="button" class="gate-section-toggle" (click)="toggleGateSection('basic')"
+                  [attr.aria-expanded]="!collapsedGateSections['basic']"
                   [title]="collapsedGateSections['basic'] ? 'Show basic gates' : 'Hide basic gates'">
-                  <i class="fa" [ngClass]="collapsedGateSections['basic'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
-                  Basic gates
-                </span>
+                  <span>Basic gates</span>
+                  <span class="gate-section-count"
+                    [class.filtered]="paletteSearch.trim() && paletteBasicGates.length !== basicGates.length">
+                    {{ paletteSearch.trim() ? (paletteBasicGates.length + '/' + basicGates.length) : basicGates.length
+                    }}
+                  </span>
+                  <i class="fa fa-chevron-down gate-section-chevron"
+                    [class.collapsed]="collapsedGateSections['basic']"></i>
+                </button>
                 <div class="gate-title-actions">
                   <button (click)="openBasicGatesModal()" title="See basic gates" class="btn-toggle-createExp">
                     <i class="fa fa-edit"></i>
@@ -180,34 +223,37 @@
                 </div>
               </div>
               <ng-container *ngIf="!collapsedGateSections['basic']">
-              <div *ngIf="paletteBasicGates.length === 0" class="no-user-gates">
-                {{ isPaletteFiltered ? 'No matching gates' : 'No basic gates loaded' }}
-              </div>
-              <ng-container *ngIf="gatePaletteView === 'tree' && paletteBasicGates.length > 0">
-                <ul class="gate-tree">
-                  <ng-container *ngFor="let g of paletteBasicGates">
-                    <ng-container
-                      *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: 'basic/' + g.name, ancestors: [g.name], cyclic: false }"></ng-container>
-                  </ng-container>
-                </ul>
-              </ng-container>
-              <div class="gate-buttons" *ngIf="gatePaletteView === 'buttons'">
-                <button *ngFor="let bg of paletteBasicGates" (click)="selectBasicGate(bg)" class="gate-btn"
-                  [ngClass]="{'selected-gate': selectedGate === bg, 'measurement-btn': bg.name === 'M'}"
-                  [title]="gateTooltip(bg)">
-                  {{ bg.name }} <i *ngIf="bg.name === 'M'" class="fas fa-ruler"></i>
-                </button>
-              </div>
+                <div *ngIf="paletteBasicGates.length === 0" class="no-user-gates">
+                  {{ isPaletteFiltered ? 'No matching gates' : 'No basic gates loaded' }}
+                </div>
+                <ng-container *ngIf="gatePaletteView === 'tree' && paletteBasicGates.length > 0">
+                  <ng-container
+                    *ngTemplateOutlet="gateTreeSection; context: { $implicit: paletteBasicGates, prefix: 'basic' }"></ng-container>
+                </ng-container>
+                <div class="gate-buttons" *ngIf="paletteBasicGates.length > 0 && gatePaletteView === 'buttons'">
+                  <button *ngFor="let bg of paletteBasicGates" (click)="selectBasicGate(bg)" class="gate-btn"
+                    [ngClass]="{'selected-gate': selectedGate === bg, 'measurement-btn': bg.name === 'M'}"
+                    [title]="gateTooltip(bg)">
+                    {{ bg.name }} <i *ngIf="bg.name === 'M'" class="fas fa-ruler"></i>
+                  </button>
+                </div>
               </ng-container>
             </div>
 
             <div class="gates-section">
               <div class="gate-category-title">
-                <span class="gate-section-toggle" (click)="toggleGateSection('generic')"
+                <button type="button" class="gate-section-toggle" (click)="toggleGateSection('generic')"
+                  [attr.aria-expanded]="!collapsedGateSections['generic']"
                   [title]="collapsedGateSections['generic'] ? 'Show generic gates' : 'Hide generic gates'">
-                  <i class="fa" [ngClass]="collapsedGateSections['generic'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
-                  Generic gates
-                </span>
+                  <span>Generic gates</span>
+                  <span class="gate-section-count"
+                    [class.filtered]="isPaletteFiltered && paletteGenericGates.length !== dslGenericGates.length">
+                    {{ isPaletteFiltered ? (paletteGenericGates.length + '/' + dslGenericGates.length) :
+                    dslGenericGates.length }}
+                  </span>
+                  <i class="fa fa-chevron-down gate-section-chevron"
+                    [class.collapsed]="collapsedGateSections['generic']"></i>
+                </button>
                 <div class="gate-title-actions">
                   <button (click)="openDslGatesManagerModal()" title="Manage generic gates"
                     class="btn-toggle-createExp">
@@ -219,33 +265,36 @@
                 </div>
               </div>
               <ng-container *ngIf="!collapsedGateSections['generic']">
-              <div *ngIf="paletteGenericGates.length === 0" class="no-user-gates">
-                {{ isPaletteFiltered ? 'No matching gates' : 'No generic gates yet' }}
-              </div>
-              <ng-container *ngIf="gatePaletteView === 'tree' && paletteGenericGates.length > 0">
-                <ul class="gate-tree">
-                  <ng-container *ngFor="let g of paletteGenericGates">
-                    <ng-container
-                      *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: 'generic/' + g.name, ancestors: [g.name], cyclic: false }"></ng-container>
-                  </ng-container>
-                </ul>
-              </ng-container>
-              <div class="gate-buttons" *ngIf="paletteGenericGates.length > 0 && gatePaletteView === 'buttons'">
-                <button *ngFor="let dg of paletteGenericGates" (click)="selectDslGenericGate(dg)" class="gate-btn"
-                  [ngClass]="{'selected-gate': selectedGate === dg}" [title]="gateTooltip(dg)">
-                  {{ dg.name }}
-                </button>
-              </div>
+                <div *ngIf="paletteGenericGates.length === 0" class="no-user-gates">
+                  {{ isPaletteFiltered ? 'No matching gates' : 'No generic gates yet' }}
+                </div>
+                <ng-container *ngIf="gatePaletteView === 'tree' && paletteGenericGates.length > 0">
+                  <ng-container
+                    *ngTemplateOutlet="gateTreeSection; context: { $implicit: paletteGenericGates, prefix: 'generic' }"></ng-container>
+                </ng-container>
+                <div class="gate-buttons" *ngIf="paletteGenericGates.length > 0 && gatePaletteView === 'buttons'">
+                  <button *ngFor="let dg of paletteGenericGates" (click)="selectDslGenericGate(dg)" class="gate-btn"
+                    [ngClass]="{'selected-gate': selectedGate === dg}" [title]="gateTooltip(dg)">
+                    {{ dg.name }}
+                  </button>
+                </div>
               </ng-container>
             </div>
 
             <div class="gates-section">
               <div class="gate-category-title">
-                <span class="gate-section-toggle" (click)="toggleGateSection('temporal')"
+                <button type="button" class="gate-section-toggle" (click)="toggleGateSection('temporal')"
+                  [attr.aria-expanded]="!collapsedGateSections['temporal']"
                   [title]="collapsedGateSections['temporal'] ? 'Show temporal gates' : 'Hide temporal gates'">
-                  <i class="fa" [ngClass]="collapsedGateSections['temporal'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
-                  Temporal gates
-                </span>
+                  <span>Temporal gates</span>
+                  <span class="gate-section-count"
+                    [class.filtered]="paletteSearch.trim() && paletteTemporalGates.length !== temporalGates.length">
+                    {{ paletteSearch.trim() ? (paletteTemporalGates.length + '/' + temporalGates.length) :
+                    temporalGates.length }}
+                  </span>
+                  <i class="fa fa-chevron-down gate-section-chevron"
+                    [class.collapsed]="collapsedGateSections['temporal']"></i>
+                </button>
                 <div class="gate-title-actions">
                   <button (click)="openTemporalGatesManagerModal()" title="Manage temporal gates"
                     class="btn-toggle-createExp">
@@ -259,23 +308,19 @@
                 </div>
               </div>
               <ng-container *ngIf="!collapsedGateSections['temporal']">
-              <div *ngIf="paletteTemporalGates.length === 0" class="no-user-gates">
-                {{ isPaletteFiltered ? 'No matching gates' : 'No temporal gates yet' }}
-              </div>
-              <ng-container *ngIf="gatePaletteView === 'tree' && paletteTemporalGates.length > 0">
-                <ul class="gate-tree">
-                  <ng-container *ngFor="let g of paletteTemporalGates">
-                    <ng-container
-                      *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: 'temporal/' + g.name, ancestors: [g.name], cyclic: false }"></ng-container>
-                  </ng-container>
-                </ul>
-              </ng-container>
-              <div class="gate-buttons" *ngIf="paletteTemporalGates.length > 0 && gatePaletteView === 'buttons'">
-                <button *ngFor="let tg of paletteTemporalGates" (click)="selectTemporalGate(tg)" class="gate-btn"
-                  [ngClass]="{'selected-gate': selectedGate === tg}" [title]="gateTooltip(tg)">
-                  {{ tg.name }}
-                </button>
-              </div>
+                <div *ngIf="paletteTemporalGates.length === 0" class="no-user-gates">
+                  {{ isPaletteFiltered ? 'No matching gates' : 'No temporal gates yet' }}
+                </div>
+                <ng-container *ngIf="gatePaletteView === 'tree' && paletteTemporalGates.length > 0">
+                  <ng-container
+                    *ngTemplateOutlet="gateTreeSection; context: { $implicit: paletteTemporalGates, prefix: 'temporal' }"></ng-container>
+                </ng-container>
+                <div class="gate-buttons" *ngIf="paletteTemporalGates.length > 0 && gatePaletteView === 'buttons'">
+                  <button *ngFor="let tg of paletteTemporalGates" (click)="selectTemporalGate(tg)" class="gate-btn"
+                    [ngClass]="{'selected-gate': selectedGate === tg}" [title]="gateTooltip(tg)">
+                    {{ tg.name }}
+                  </button>
+                </div>
               </ng-container>
             </div>
           </div>
@@ -344,11 +389,15 @@
           [class.has-error]="!!moveErrorMessage || (moveHoverPreview && !moveHoverPreview.valid)"
           [class.shake]="moveErrorShake">
           <div class="move-gate-banner-text">
-            <i class="fas" [ngClass]="(moveErrorMessage || (moveHoverPreview && !moveHoverPreview.valid)) ? 'fa-exclamation-circle' : (movingPlacedGateContext.mode === 'duplicate' ? 'fa-copy' : 'fa-arrows-alt')"></i>
+            <i class="fas"
+              [ngClass]="(moveErrorMessage || (moveHoverPreview && !moveHoverPreview.valid)) ? 'fa-exclamation-circle' : (movingPlacedGateContext.mode === 'duplicate' ? 'fa-copy' : 'fa-arrows-alt')"></i>
             <span *ngIf="!moveErrorMessage">
-              {{ movingPlacedGateContext.mode === 'duplicate' ? 'Duplicating' : 'Moving' }} <strong>{{ movingPlacedGateContext.gateName }}</strong>
-              ({{ movingPlacedGateContext.oldQubits.length }} qubit{{ movingPlacedGateContext.oldQubits.length > 1 ? 's' : '' }})
-              <span *ngIf="!moveHoverPreview"> — click a free cell to place {{ movingPlacedGateContext.mode === 'duplicate' ? 'a copy' : 'it' }}.</span>
+              {{ movingPlacedGateContext.mode === 'duplicate' ? 'Duplicating' : 'Moving' }} <strong>{{
+                movingPlacedGateContext.gateName }}</strong>
+              ({{ movingPlacedGateContext.oldQubits.length }} qubit{{ movingPlacedGateContext.oldQubits.length > 1 ? 's'
+              : '' }})
+              <span *ngIf="!moveHoverPreview"> — click a free cell to place {{ movingPlacedGateContext.mode ===
+                'duplicate' ? 'a copy' : 'it' }}.</span>
             </span>
             <span *ngIf="moveErrorMessage" class="move-error-text">{{ moveErrorMessage }}</span>
             <span *ngIf="!moveErrorMessage && moveHoverPreview" class="move-preview-pill"
@@ -404,23 +453,22 @@
                       <td
                         *ngIf="circuit!.qubits[i].gates[j].name!='I' && circuit!.qubits[i].gates[j].parentQubit === undefined"
                         [attr.rowspan]="(circuit!.qubits[i].gates[j].targetQubits?.length || 0) + 1"
-                        (mouseenter)="onMoveHoverCell(i, j)"
-                        (click)="openPlacedGateMenu($event, i, j)"
+                        (mouseenter)="onMoveHoverCell(i, j)" (click)="openPlacedGateMenu($event, i, j)"
                         (contextmenu)="openPlacedGateMenu($event, i, j)"
                         [class.move-blocked-cursor]="!!movingPlacedGateContext && (movingPlacedGateContext.mode === 'duplicate' || !isGateBeingMoved(i, j))"
                         title="Click or right-click to edit, move, duplicate or delete">
                         <button type="button" class="gate-circuit-btn"
                           [class.gate-being-moved]="isGateBeingMoved(i, j) && movingPlacedGateContext?.mode === 'move'"
                           [class.gate-being-duplicated]="isGateBeingMoved(i, j) && movingPlacedGateContext?.mode === 'duplicate'"
-                          [class.gate-move-conflict]="isMoveConflictGate(i, j)">{{ circuit!.qubits[i].gates[j].name }}</button>
+                          [class.gate-move-conflict]="isMoveConflictGate(i, j)">{{ circuit!.qubits[i].gates[j].name
+                          }}</button>
                       </td>
 
                       <td
                         *ngIf="circuit!.qubits[i].gates[j].parentQubit !== undefined && circuit!.qubits[i].gates[j].name!='I' && circuit!.qubits[i].gates[j].name!='0'">
                       </td>
 
-                      <td *ngIf="circuit!.qubits[i].gates[j].name=='I'"
-                        (mouseenter)="onMoveHoverCell(i, j)"
+                      <td *ngIf="circuit!.qubits[i].gates[j].name=='I'" (mouseenter)="onMoveHoverCell(i, j)"
                         [class.move-target-cell]="!!movingPlacedGateContext"
                         [class.move-preview-valid]="getMovePreviewClass(i, j) === 'valid'"
                         [class.move-preview-invalid]="getMovePreviewClass(i, j) === 'invalid'"
@@ -524,8 +572,8 @@
 
         <div class="info-block" style="justify-content: left; width: 93%; margin-bottom: 10px">
           <label for="gateAuthor">Author:</label>
-          <input id="gateAuthor" placeholder="Your name (remembered for next gates)" type="text"
-            [ngModel]="gateAuthor" (ngModelChange)="onGateAuthorChange($event)" />
+          <input id="gateAuthor" placeholder="Your name (remembered for next gates)" type="text" [ngModel]="gateAuthor"
+            (ngModelChange)="onGateAuthorChange($event)" />
         </div>
 
         <label style="justify-content: left; width: 93%; margin-bottom: 10px">
@@ -558,13 +606,23 @@
       <div class="table-container-expressions">
         <span class="modal-gate-category-title" style="margin-top: 0;">User gates</span>
         <div class="manage-creator-filter">
-          <label>Created by:</label>
-          <select [(ngModel)]="manageUserGatesCreatorFilter">
-            <option value="">All creators</option>
-            <option value="__mine__" [disabled]="!userEmail">My gates</option>
-            <option value="__none__">Unknown creator</option>
-            <option *ngFor="let c of userGatesCreators" [value]="c">{{ c }}</option>
-          </select>
+          <div class="manage-creator-filter-left">
+            <i class="fa fa-user"></i>
+            <label for="manageUserAuthorSelect">Author:</label>
+            <select id="manageUserAuthorSelect" [(ngModel)]="manageUserGatesCreatorFilter">
+              <option value="">All authors</option>
+              <option value="__mine__" [disabled]="!userEmail && !gateAuthor.trim()">My gates</option>
+              <option value="__none__">Unknown author</option>
+              <option *ngFor="let c of userGatesCreators" [value]="c">{{ c }}</option>
+            </select>
+            <button type="button" class="manage-filter-clear" *ngIf="manageUserGatesCreatorFilter"
+              (click)="manageUserGatesCreatorFilter = ''" title="Show all authors">
+              <i class="fa fa-times"></i> Clear
+            </button>
+          </div>
+          <span class="manage-filter-count">
+            {{ manageUserGatesList.length }} of {{ userOnlyCustomizedGates.length }} gate(s)
+          </span>
         </div>
         <table class="expressions-table">
           <thead>
@@ -586,7 +644,10 @@
               <td>{{ cg.name }}</td>
               <td>{{ cg.qubits }}</td>
               <td>{{ cg.description }}</td>
-              <td class="created-by-cell">{{ cg.createdBy || '—' }}</td>
+              <td class="created-by-cell">
+                <span *ngIf="cg.createdBy" class="creator-badge">{{ cg.createdBy }}</span>
+                <span *ngIf="!cg.createdBy" class="creator-unknown">—</span>
+              </td>
               <td>
                 <button class="update-btn" title="See code" (click)="codeShowGates(cg); ; copiarCodigoGate()"
                   style="margin-right: 10px;"><i class="fa fa-code"></i></button>
@@ -686,13 +747,23 @@
       <div class="table-container-expressions">
         <span class="modal-gate-category-title" style="margin-top: 0;">Generic Gates</span>
         <div class="manage-creator-filter">
-          <label>Created by:</label>
-          <select [(ngModel)]="manageGenericGatesCreatorFilter">
-            <option value="">All creators</option>
-            <option value="__mine__" [disabled]="!userEmail">My gates</option>
-            <option value="__none__">Unknown creator</option>
-            <option *ngFor="let c of genericGatesCreators" [value]="c">{{ c }}</option>
-          </select>
+          <div class="manage-creator-filter-left">
+            <i class="fa fa-user"></i>
+            <label for="manageGenericAuthorSelect">Author:</label>
+            <select id="manageGenericAuthorSelect" [(ngModel)]="manageGenericGatesCreatorFilter">
+              <option value="">All authors</option>
+              <option value="__mine__" [disabled]="!userEmail && !gateAuthor.trim()">My gates</option>
+              <option value="__none__">Unknown author</option>
+              <option *ngFor="let c of genericGatesCreators" [value]="c">{{ c }}</option>
+            </select>
+            <button type="button" class="manage-filter-clear" *ngIf="manageGenericGatesCreatorFilter"
+              (click)="manageGenericGatesCreatorFilter = ''" title="Show all authors">
+              <i class="fa fa-times"></i> Clear
+            </button>
+          </div>
+          <span class="manage-filter-count">
+            {{ manageGenericGatesList.length }} of {{ dslGenericGates.length }} gate(s)
+          </span>
         </div>
         <table class="expressions-table">
           <thead>
@@ -707,7 +778,8 @@
           <tbody>
             <tr *ngIf="manageGenericGatesList.length === 0">
               <td colspan="5" style="text-align: center; color: gray; font-style: italic; padding: 18px;">
-                {{ manageGenericGatesCreatorFilter ? 'No generic gates match this creator.' : "No generic gates created yet. Click on the '+' icon in the palette to create one." }}
+                {{ manageGenericGatesCreatorFilter ? 'No generic gates match this creator.' : "No generic gates created
+                yet. Click on the '+' icon in the palette to create one." }}
               </td>
             </tr>
             <tr *ngFor="let dg of manageGenericGatesList; let i = index">
@@ -716,7 +788,10 @@
                 <span class="dsl-table-badge" [title]="getGateDslExpression(dg)">{{ getGateDslExpression(dg) }}</span>
               </td>
               <td>{{ dg.description }}</td>
-              <td class="created-by-cell">{{ dg.createdBy || '—' }}</td>
+              <td class="created-by-cell">
+                <span *ngIf="dg.createdBy" class="creator-badge">{{ dg.createdBy }}</span>
+                <span *ngIf="!dg.createdBy" class="creator-unknown">—</span>
+              </td>
               <td style="text-align: center;">
                 <button class="update-btn" title="See code" (click)="viewDslGateCode(dg); copiarCodigoGate()"
                   style="margin-right: 6px;">
@@ -799,7 +874,8 @@
       </div>
       <div class="modal-message-delete">
         <p>Are you sure you want to delete the generic DSL gate <strong>{{dslGateToDelete?.name}}</strong>?</p>
-        <div *ngIf="dslDeleteError" class="dsl-placement-inline-error" style="width: 100%; margin: 10px 0;" role="alert">
+        <div *ngIf="dslDeleteError" class="dsl-placement-inline-error" style="width: 100%; margin: 10px 0;"
+          role="alert">
           <i class="fas fa-ban"></i>
           <span>{{ dslDeleteError }}</span>
         </div>
@@ -893,8 +969,8 @@
 
             <div *ngSwitchCase="'qubits'" class="info-block" style="width: 93%; margin-bottom: 10px;">
               <label [attr.for]="'editTgParam_' + param.name">{{ param.label }}:</label>
-              <input [id]="'editTgParam_' + param.name" type="number" [min]="minEditingTemporalQubits" [max]="maxPlacementQubits"
-                [(ngModel)]="editingTemporalParamValues[param.name]"
+              <input [id]="'editTgParam_' + param.name" type="number" [min]="minEditingTemporalQubits"
+                [max]="maxPlacementQubits" [(ngModel)]="editingTemporalParamValues[param.name]"
                 (ngModelChange)="onEditingTemporalGateParamChange()">
             </div>
 
@@ -907,8 +983,7 @@
 
             <div *ngSwitchCase="'qubit_list'" class="info-block" style="width: 93%; margin-bottom: 10px;">
               <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
-              <input [id]="'editTgParam_' + param.name" type="text"
-                [(ngModel)]="editingTemporalParamValues[param.name]"
+              <input [id]="'editTgParam_' + param.name" type="text" [(ngModel)]="editingTemporalParamValues[param.name]"
                 (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="e.g. [0, 2]"
                 style="min-width: 0; flex: 1;">
             </div>
@@ -922,8 +997,7 @@
 
             <div *ngSwitchCase="'targets'" class="info-block" style="width: 93%; margin-bottom: 10px;">
               <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
-              <input [id]="'editTgParam_' + param.name" type="text"
-                [(ngModel)]="editingTemporalParamValues[param.name]"
+              <input [id]="'editTgParam_' + param.name" type="text" [(ngModel)]="editingTemporalParamValues[param.name]"
                 (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="e.g. [2, 7] or [2]"
                 style="min-width: 0; flex: 1;">
             </div>
@@ -935,8 +1009,10 @@
                 (ngModelChange)="onEditingTemporalGateParamChange()" style="min-width: 0; flex: 1;">
             </div>
 
-            <div *ngSwitchCase="'angle'" class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
-              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+            <div *ngSwitchCase="'angle'" class="info-block"
+              style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
                 <input [id]="'editTgParam_' + param.name" type="text"
                   [(ngModel)]="editingTemporalParamValues[param.name]"
@@ -945,7 +1021,8 @@
                   style="min-width: 0; width: 100%; box-sizing: border-box;">
                 <small *ngIf="getMultiValueInfo(editingTemporalParamValues[param.name]).isMulti"
                   style="color: #00796b; font-size: 11px; margin-top: 3px; display: block;">
-                  Multiple values: <strong>{{ getMultiValueInfo(editingTemporalParamValues[param.name]).display }}</strong>
+                  Multiple values: <strong>{{ getMultiValueInfo(editingTemporalParamValues[param.name]).display
+                    }}</strong>
                   ({{ getMultiValueInfo(editingTemporalParamValues[param.name]).values.length }} values)
                 </small>
               </div>
@@ -953,8 +1030,7 @@
 
             <div *ngSwitchCase="'controls'" class="info-block" style="width: 93%; margin-bottom: 10px;">
               <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
-              <input [id]="'editTgParam_' + param.name" type="text"
-                [(ngModel)]="editingTemporalParamValues[param.name]"
+              <input [id]="'editTgParam_' + param.name" type="text" [(ngModel)]="editingTemporalParamValues[param.name]"
                 (ngModelChange)="onEditingTemporalGateParamChange()" placeholder="e.g. [0] or [0, 1]"
                 style="min-width: 0; flex: 1;">
             </div>
@@ -976,7 +1052,8 @@
             </div>
 
             <div *ngSwitchDefault class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
-              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <label [attr.for]="'editTgParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
                 <input [id]="'editTgParam_' + param.name" type="text"
                   [(ngModel)]="editingTemporalParamValues[param.name]"
@@ -985,7 +1062,8 @@
                   style="min-width: 0; width: 100%; box-sizing: border-box;">
                 <small *ngIf="getMultiValueInfo(editingTemporalParamValues[param.name]).isMulti"
                   style="color: #00796b; font-size: 11px; margin-top: 3px; display: block;">
-                  Multiple values: <strong>{{ getMultiValueInfo(editingTemporalParamValues[param.name]).display }}</strong>
+                  Multiple values: <strong>{{ getMultiValueInfo(editingTemporalParamValues[param.name]).display
+                    }}</strong>
                   ({{ getMultiValueInfo(editingTemporalParamValues[param.name]).values.length }} values)
                 </small>
               </div>
@@ -1102,7 +1180,8 @@
     <div class="modal-content instrucciones" cdkDrag #minDir="appMinimize" appMinimize
       cdkDragRootElement="modal-content" style="min-width: 950px;">
       <div class="modal-header" cdkDragHandle>
-        <h2 class="title-modal">{{ reassigningPlacedGateContext ? 'Select Qubits (Split / Reassign): ' : 'Qubits specification for ' }}{{ selectedGate?.name }}</h2>
+        <h2 class="title-modal">{{ reassigningPlacedGateContext ? 'Select Qubits (Split / Reassign): ' : 'Qubits
+          specification for ' }}{{ selectedGate?.name }}</h2>
         <button class="close"><i class="minimize-i fas fa-minus" (click)="minDir.toggle($event)" title="Minimize"></i>
           <i class="close-i" (click)="cancelGatePlacement()">&times;</i></button>
       </div>
@@ -1132,7 +1211,8 @@
             </label>
           </div>
 
-          <div *ngIf="qubitSelectionNotice" class="dsl-placement-inline-error" style="width: 100%; margin-top: 10px;" role="alert">
+          <div *ngIf="qubitSelectionNotice" class="dsl-placement-inline-error" style="width: 100%; margin-top: 10px;"
+            role="alert">
             <i class="fas fa-info-circle"></i>
             <span>{{ qubitSelectionNotice }}</span>
           </div>
@@ -1142,7 +1222,8 @@
         <div class="modal-actions">
           <button class="btn btn-confirm-modal" [disabled]="selectedQubitsForGate.length !== selectedGate?.qubits"
             (click)="confirmGatePlacement(selectedQubitsForGate, pendingColumn ?? 0)">
-            {{ reassigningPlacedGateContext ? 'Apply qubits' : 'Confirm' }} ({{ selectedQubitsForGate.length }}/{{ selectedGate?.qubits }})
+            {{ reassigningPlacedGateContext ? 'Apply qubits' : 'Confirm' }} ({{ selectedQubitsForGate.length }}/{{
+            selectedGate?.qubits }})
           </button>
           <button class="btn btn-delete-modal" (click)="cancelGatePlacement()">Cancel</button>
         </div>
@@ -1203,11 +1284,15 @@
           [class.has-error]="!!moveErrorMessage || (moveHoverPreview && !moveHoverPreview.valid)"
           [class.shake]="moveErrorShake">
           <div class="move-gate-banner-text">
-            <i class="fas" [ngClass]="(moveErrorMessage || (moveHoverPreview && !moveHoverPreview.valid)) ? 'fa-exclamation-circle' : (movingPlacedGateContext.mode === 'duplicate' ? 'fa-copy' : 'fa-arrows-alt')"></i>
+            <i class="fas"
+              [ngClass]="(moveErrorMessage || (moveHoverPreview && !moveHoverPreview.valid)) ? 'fa-exclamation-circle' : (movingPlacedGateContext.mode === 'duplicate' ? 'fa-copy' : 'fa-arrows-alt')"></i>
             <span *ngIf="!moveErrorMessage">
-              {{ movingPlacedGateContext.mode === 'duplicate' ? 'Duplicating' : 'Moving' }} <strong>{{ movingPlacedGateContext.gateName }}</strong>
-              ({{ movingPlacedGateContext.oldQubits.length }} qubit{{ movingPlacedGateContext.oldQubits.length > 1 ? 's' : '' }})
-              <span *ngIf="!moveHoverPreview"> — click a free cell to place {{ movingPlacedGateContext.mode === 'duplicate' ? 'a copy' : 'it' }}.</span>
+              {{ movingPlacedGateContext.mode === 'duplicate' ? 'Duplicating' : 'Moving' }} <strong>{{
+                movingPlacedGateContext.gateName }}</strong>
+              ({{ movingPlacedGateContext.oldQubits.length }} qubit{{ movingPlacedGateContext.oldQubits.length > 1 ? 's'
+              : '' }})
+              <span *ngIf="!moveHoverPreview"> — click a free cell to place {{ movingPlacedGateContext.mode ===
+                'duplicate' ? 'a copy' : 'it' }}.</span>
             </span>
             <span *ngIf="moveErrorMessage" class="move-error-text">{{ moveErrorMessage }}</span>
             <span *ngIf="!moveErrorMessage && moveHoverPreview" class="move-preview-pill"
@@ -1259,23 +1344,22 @@
                     <td
                       *ngIf="circuit!.qubits[i].gates[j].name!='I' && circuit!.qubits[i].gates[j].parentQubit === undefined"
                       [attr.rowspan]="(circuit!.qubits[i].gates[j].targetQubits?.length || 0) + 1"
-                      (mouseenter)="onMoveHoverCell(i, j)"
-                      (click)="openPlacedGateMenu($event, i, j)"
+                      (mouseenter)="onMoveHoverCell(i, j)" (click)="openPlacedGateMenu($event, i, j)"
                       (contextmenu)="openPlacedGateMenu($event, i, j)"
                       [class.move-blocked-cursor]="!!movingPlacedGateContext && (movingPlacedGateContext.mode === 'duplicate' || !isGateBeingMoved(i, j))"
                       title="Click or right-click to edit, move, duplicate or delete">
                       <button type="button" class="gate-circuit-btn"
                         [class.gate-being-moved]="isGateBeingMoved(i, j) && movingPlacedGateContext?.mode === 'move'"
                         [class.gate-being-duplicated]="isGateBeingMoved(i, j) && movingPlacedGateContext?.mode === 'duplicate'"
-                        [class.gate-move-conflict]="isMoveConflictGate(i, j)">{{ circuit!.qubits[i].gates[j].name }}</button>
+                        [class.gate-move-conflict]="isMoveConflictGate(i, j)">{{ circuit!.qubits[i].gates[j].name
+                        }}</button>
                     </td>
 
                     <td
                       *ngIf="circuit!.qubits[i].gates[j].parentQubit !== undefined && circuit!.qubits[i].gates[j].name!='I' && circuit!.qubits[i].gates[j].name!='0'">
                     </td>
 
-                    <td *ngIf="circuit!.qubits[i].gates[j].name=='I'"
-                      (mouseenter)="onMoveHoverCell(i, j)"
+                    <td *ngIf="circuit!.qubits[i].gates[j].name=='I'" (mouseenter)="onMoveHoverCell(i, j)"
                       [class.move-target-cell]="!!movingPlacedGateContext"
                       [class.move-preview-valid]="getMovePreviewClass(i, j) === 'valid'"
                       [class.move-preview-invalid]="getMovePreviewClass(i, j) === 'invalid'"
@@ -1302,24 +1386,25 @@
         <h2 class="title-modal">Save project</h2>
         <button class="close"><i class="close-i" (click)="cancelarSaveModal()">&times;</i></button>
       </div>
-      <div class="info-form">
-        <h3>Enter project name</h3>
-        <div class="input-button-row">
-          <input class="input-function" type="text" [(ngModel)]="circuitName" placeholder="Project name">
-
+      <div class="info-form save-project-form">
+        <div class="save-project-field">
+          <label for="saveProjectNameInput"><i class="fa fa-folder"></i> Project name</label>
+          <input id="saveProjectNameInput" class="input-function" type="text" [(ngModel)]="circuitName"
+            placeholder="Enter project name">
+        </div>
+        <div class="save-project-field">
+          <label for="saveProjectAuthorInput"><i class="fa fa-user"></i> Author</label>
+          <input id="saveProjectAuthorInput" class="input-function" type="text"
+            placeholder="Your name (remembered for next projects and gates)" [ngModel]="gateAuthor"
+            (ngModelChange)="onGateAuthorChange($event)">
+        </div>
+        <div class="modal-buttons-function save-project-actions">
+          <button class="btn-cancel" (click)="cancelarSaveModal()">
+            <i class="fa fa-times" aria-hidden="true"></i> Cancel
+          </button>
           <button class="btn-confirm" style="margin-top: 0px !important;" (click)="confirmarGuardarProyecto()"
             [disabled]="!circuitName || circuitName.trim().length === 0">
             <i class="fa fa-check" aria-hidden="true"></i> Save
-          </button>
-        </div>
-        <h3 style="margin-top: 12px;">Author</h3>
-        <div class="input-button-row">
-          <input class="input-function" type="text" placeholder="Your name (remembered for next projects and gates)"
-            [ngModel]="gateAuthor" (ngModelChange)="onGateAuthorChange($event)">
-        </div>
-        <div class="modal-buttons-function">
-          <button class="btn-cancel" (click)="cancelarSaveModal()">
-            <i class="fa fa-times" aria-hidden="true"></i> Cancel
           </button>
         </div>
         <div class="error" *ngIf="saveError">{{ saveError }}</div>
@@ -1391,7 +1476,8 @@
               <h3>2. Basic &amp; Concrete Gates</h3>
               <p><strong>Basic gates</strong> (including <b>H</b>, <b>X</b>, <b>CX</b>, rotations, and <b>M</b> for
                 Measurement) adapt automatically to any number of qubits <i>n</i>. You can also create fixed-size
-                <strong>User concrete gates</strong> with <b>"+"</b> and manage them anytime.</p>
+                <strong>User concrete gates</strong> with <b>"+"</b> and manage them anytime.
+              </p>
             </div>
           </div>
 
@@ -1480,23 +1566,30 @@
               </div>
             </div>
 
-            <div class="dsl-field-group full-width">
-              <label for="dslGateDescInput">
-                <i class="fas fa-align-left"></i> Description
-              </label>
-              <input id="dslGateDescInput" placeholder="Brief description of this generic gate's function..."
-                type="text" [(ngModel)]="newDslGateDesc" />
-            </div>
+            <div class="dsl-form-row dsl-form-row-desc-author">
+              <div class="dsl-field-group">
+                <label for="dslGateDescInput">
+                  <i class="fas fa-align-left"></i> Description
+                </label>
+                <input id="dslGateDescInput" placeholder="Brief description of this generic gate's function..."
+                  type="text" [(ngModel)]="newDslGateDesc" />
+              </div>
 
-            <div class="dsl-field-group full-width">
-              <label for="dslGateAuthorInput">
-                <i class="fas fa-user"></i> Author
-              </label>
-              <input *ngIf="!dslEditingCreator" id="dslGateAuthorInput" type="text"
-                placeholder="Your name (remembered for next gates)"
-                [ngModel]="gateAuthor" (ngModelChange)="onGateAuthorChange($event)" />
-              <input *ngIf="dslEditingCreator" id="dslGateAuthorInput" type="text" [value]="dslEditingCreator" disabled
-                title="The original author of the gate is kept when it is edited" />
+              <div class="dsl-field-group">
+                <label for="dslGateAuthorInput">
+                  <i class="fas fa-user"></i> Author
+                  <span *ngIf="dslEditingCreator" class="dsl-author-locked-badge"
+                    title="Original author is preserved when editing">
+                    <i class="fas fa-lock"></i>
+                  </span>
+                </label>
+                <input *ngIf="!dslEditingCreator" id="dslGateAuthorInput" type="text"
+                  placeholder="Your name (remembered)" [ngModel]="gateAuthor"
+                  (ngModelChange)="onGateAuthorChange($event)" />
+                <input *ngIf="dslEditingCreator" id="dslGateAuthorInput" type="text" class="dsl-input-readonly"
+                  [value]="dslEditingCreator" disabled
+                  title="The original author of the gate is kept when it is edited" />
+              </div>
             </div>
           </div>
 
@@ -1521,16 +1614,16 @@
                   <i class="fas fa-code"></i> DSL Expression:
                 </span>
                 <span class="dsl-expr-hint">
-                  Reserved: <code>n</code> (total qubits), <code>pi</code> &middot; Click <strong>Control</strong> below to compose steps, loops, or specific qubits
+                  Reserved: <code>n</code> (total qubits), <code>pi</code> &middot; Click <strong>Control</strong> below
+                  to compose steps, loops, or specific qubits
                 </span>
               </div>
 
               <textarea #dslExprInput id="dslExpr" class="template-code-create dsl-code-area dsl-expr-textarea"
                 placeholder="e.g. MyGate = H(n) · CustomGate(n) · M(n) or Grover = H(n) · [Oracle(n, [a]) · Diffuser(n)]{k} · M(n)"
                 [(ngModel)]="newDslGateExpression" (ngModelChange)="onDslExpressionChange()"
-                (click)="updateDslCursor($event)" (keyup)="updateDslCursor($event)"
-                (select)="updateDslCursor($event)" (focus)="updateDslCursor($event)"
-                (blur)="updateDslCursor($event)">
+                (click)="updateDslCursor($event)" (keyup)="updateDslCursor($event)" (select)="updateDslCursor($event)"
+                (focus)="updateDslCursor($event)" (blur)="updateDslCursor($event)">
               </textarea>
 
               <div *ngIf="dslCompileError" class="dsl-error-banner">
@@ -1604,7 +1697,8 @@
                         class="dsl-token-count-badge">{{ item.count }}</span>
                     </button>
                     <div *ngIf="commonDslTokens.length === 0" class="dsl-empty-common">
-                      <span>No tokens used yet. Click any gate in Control, Basic Gates or Generic Gates to add it here.</span>
+                      <span>No tokens used yet. Click any gate in Control, Basic Gates or Generic Gates to add it
+                        here.</span>
                     </div>
                   </div>
                 </div>
@@ -1737,16 +1831,14 @@
 
             <textarea id="dslPythonCode" class="template-code-create dsl-code-area dsl-full-code-area"
               placeholder="Double-click here to insert this code template (NAME and X are replaced by the gate name):&#10;&#10;def getNAME(n=4) :&#10;    U = QuantumCircuit(n, name=&quot;X&quot;)&#10;    # Write the code here&#10;    return U.to_gate()"
-              [(ngModel)]="newDslGateCode" (ngModelChange)="onDslCodeChange()" (dblclick)="insertGenericGateCodeSkeleton()" (keydown)="onPythonCodeTab($event)"
-              spellcheck="false">
+              [(ngModel)]="newDslGateCode" (ngModelChange)="onDslCodeChange()"
+              (dblclick)="insertGenericGateCodeSkeleton()" (keydown)="onPythonCodeTab($event)" spellcheck="false">
             </textarea>
           </div>
 
           <!-- Live Quirk-style Visual Circuit Preview (auto-synced with both DSL & Python tabs) -->
-          <app-dsl-circuit-preview
-            [expression]="dslEditorTab === 'dsl' ? newDslGateExpression : ''"
-            [pythonCode]="newDslGateCode"
-            [dbGates]="getAllDbGates()">
+          <app-dsl-circuit-preview [expression]="dslEditorTab === 'dsl' ? newDslGateExpression : ''"
+            [pythonCode]="newDslGateCode" [dbGates]="getAllDbGates()">
           </app-dsl-circuit-preview>
 
           <!-- 3. Modal Actions Footer -->
@@ -1834,13 +1926,15 @@
                       for measurement), <strong>Control</strong> operators (<span class="dsl-help-code">·</span> and
                       <span class="dsl-help-code">[ ... ]&#123;k&#125;</span>), and <strong>your own saved Generic
                         Gates</strong> from the <strong>Generic Gates</strong> tab. DSL and Qiskit Python stay in live
-                      bi-directional sync.</li>
+                      bi-directional sync.
+                    </li>
                     <li><strong>3. Save to Database:</strong> Click <strong>Save Gate</strong>. Your new gate appears in
                       the main editor under <strong>Generic gates</strong> and becomes immediately reusable inside other
                       DSL expressions!</li>
                     <li><strong>4. Place &amp; Generate Code:</strong> Place your gate on the grid and click
                       <strong>Code</strong>. The backend automatically resolves every nested gate dependency in the
-                      right order and emits runnable Qiskit code.</li>
+                      right order and emits runnable Qiskit code.
+                    </li>
                   </ul>
                 </div>
 
@@ -1849,7 +1943,8 @@
                   <p>You can build complex algorithms layer by layer. For example, create <span
                       class="dsl-help-code">Prep</span> = <span class="dsl-help-code">H(n) · X(n)</span>, save it, and
                     then create <span class="dsl-help-code">MyAlg</span> = <span class="dsl-help-code">Prep(n) ·
-                      [Oracle(n, [a]) · Diffuser(n)]&#123;k&#125; · M(n)</span> (or even <span class="dsl-help-code">Prep()</span>
+                      [Oracle(n, [a]) · Diffuser(n)]&#123;k&#125; · M(n)</span> (or even <span
+                      class="dsl-help-code">Prep()</span>
                     for 0-argument shorthand).</p>
                 </div>
               </div>
@@ -1862,7 +1957,8 @@
 
                 <div class="floating-help-card">
                   <h4><i class="fas fa-redo"></i> Complete Grover Algorithm &mdash; <code>Grover</code></h4>
-                  <p><strong>Formula:</strong> <span class="dsl-help-code">Grover = H(n) · [ Oracle(n, [a]) · Diffuser(n)
+                  <p><strong>Formula:</strong> <span class="dsl-help-code">Grover = H(n) · [ Oracle(n, [a]) ·
+                      Diffuser(n)
                       ]&#123;k&#125; · M(n)</span></p>
                   <p>Prepares uniform superposition, repeats <span class="dsl-help-code">Oracle(n, [a])</span> and <span
                       class="dsl-help-code">Diffuser(n)</span> <span class="dsl-help-code">k</span> times, and ends with
@@ -1870,9 +1966,13 @@
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-project-diagram"></i> Multi-Controlled Phase &amp; CUZ &mdash; <code>MCP</code> / <code>CUZ</code></h4>
-                  <p><strong>MCP (Basic gate):</strong> <span class="dsl-help-code">MCP(n, pi, [controls], controlled)</span></p>
-                  <p><strong>CUZ (Generic gate):</strong> <span class="dsl-help-code">CUZ = MCP(n, pi, [control], controlled)</span></p>
+                  <h4><i class="fas fa-project-diagram"></i> Multi-Controlled Phase &amp; CUZ &mdash; <code>MCP</code> /
+                    <code>CUZ</code>
+                  </h4>
+                  <p><strong>MCP (Basic gate):</strong> <span class="dsl-help-code">MCP(n, pi, [controls],
+                      controlled)</span></p>
+                  <p><strong>CUZ (Generic gate):</strong> <span class="dsl-help-code">CUZ = MCP(n, pi, [control],
+                      controlled)</span></p>
                   <p>Applies a phase rotation of angle <span class="dsl-help-code">alpha</span> (default <span
                       class="dsl-help-code">pi</span>) controlled by specific qubit(s) <span
                       class="dsl-help-code">[controls]</span> onto the <span class="dsl-help-code">controlled</span>
@@ -1882,8 +1982,8 @@
 
                 <div class="floating-help-card">
                   <h4><i class="fas fa-ruler"></i> Measurement Layer &mdash; <code>M(n)</code></h4>
-                  <p><strong>Formula:</strong> <span class="dsl-help-code">M(n)</span>, <span
-                      class="dsl-help-code">M(n, '+')</span> or <span class="dsl-help-code">M(n, '-')</span></p>
+                  <p><strong>Formula:</strong> <span class="dsl-help-code">M(n)</span>, <span class="dsl-help-code">M(n,
+                      '+')</span> or <span class="dsl-help-code">M(n, '-')</span></p>
                   <p>Measures all <span class="dsl-help-code">n</span> qubits into classical bits in direct (<span
                       class="dsl-help-code">'+'</span>, default: <span class="dsl-help-code">0..n-1</span>) or reverse
                     (<span class="dsl-help-code">'-'</span>: <span class="dsl-help-code">n-1..0</span>) order. Also
@@ -1891,19 +1991,25 @@
                 </div>
 
                 <div class="floating-help-card">
-                  <h4><i class="fas fa-columns"></i> Splitting Qubits &amp; Picking Specific Wires (<code>&amp;</code> &amp; <code>&#64;</code>)</h4>
+                  <h4><i class="fas fa-columns"></i> Splitting Qubits &amp; Picking Specific Wires (<code>&amp;</code>
+                    &amp; <code>&#64;</code>)</h4>
                   <p><strong>Split top &amp; bottom qubits in parallel (<code>&amp;</code>):</strong>
                     <span class="dsl-help-code">H(n - 1) &amp; X(1)</span> applies <span class="dsl-help-code">H</span>
-                    to the first <span class="dsl-help-code">n - 1</span> qubits (<span class="dsl-help-code">q0..q(n-2)</span>)
-                    and <span class="dsl-help-code">X</span> to the last qubit (<span class="dsl-help-code">q(n-1)</span>)
-                    in the same step. You can also use a variable like <span class="dsl-help-code">H(m) &amp; X(n - m)</span>.</p>
+                    to the first <span class="dsl-help-code">n - 1</span> qubits (<span
+                      class="dsl-help-code">q0..q(n-2)</span>)
+                    and <span class="dsl-help-code">X</span> to the last qubit (<span
+                      class="dsl-help-code">q(n-1)</span>)
+                    in the same step. You can also use a variable like <span class="dsl-help-code">H(m) &amp; X(n -
+                      m)</span>.
+                  </p>
                   <p><strong>Target exact qubits (<code>&#64;</code>):</strong>
                     <span class="dsl-help-code">X(1) &#64; [n - 1]</span> applies <span class="dsl-help-code">X</span>
                     only to the last qubit; <span class="dsl-help-code">H(2) &#64; [0, 2]</span> applies
                     <span class="dsl-help-code">H</span> only to <span class="dsl-help-code">q0</span> and
                     <span class="dsl-help-code">q2</span>; <span class="dsl-help-code">H(m) &#64; [0..m-1]</span>
                     applies <span class="dsl-help-code">H</span> to qubits <span class="dsl-help-code">0</span> through
-                    <span class="dsl-help-code">m - 1</span>.</p>
+                    <span class="dsl-help-code">m - 1</span>.
+                  </p>
                 </div>
 
                 <div class="floating-help-card">
@@ -1947,13 +2053,17 @@
                           class="dsl-help-code">I(k)</span> to skip wires.</td>
                     </tr>
                     <tr>
-                      <td><span class="dsl-help-code">G &#64; [0, 2]</span>, <span class="dsl-help-code">G &#64; [a..b]</span>,
-                        <span class="dsl-help-code">G() &#64; [qs]</span></td>
+                      <td><span class="dsl-help-code">G &#64; [0, 2]</span>, <span class="dsl-help-code">G &#64;
+                          [a..b]</span>,
+                        <span class="dsl-help-code">G() &#64; [qs]</span>
+                      </td>
                       <td>Target Qubit Wires</td>
-                      <td>Applies a gate or block to specific qubit indices (<span class="dsl-help-code">&#64; [n - 1]</span>,
+                      <td>Applies a gate or block to specific qubit indices (<span class="dsl-help-code">&#64; [n -
+                          1]</span>,
                         <span class="dsl-help-code">&#64; [0, 2]</span>), an inclusive range (<span
                           class="dsl-help-code">&#64; [0..m-1]</span>), or a parameterized wire list (<span
-                          class="dsl-help-code">&#64; [qs]</span>).</td>
+                          class="dsl-help-code">&#64; [qs]</span>).
+                      </td>
                     </tr>
                     <tr>
                       <td><span class="dsl-help-code">[ expr ]&#123;k&#125;</span></td>
@@ -2013,7 +2123,8 @@
                           class="dsl-help-code">'+'</span> or reverse <span class="dsl-help-code">'-'</span>).</td>
                     </tr>
                     <tr>
-                      <td><span class="dsl-help-code">Oracle(n, [a])</span> / <span class="dsl-help-code">Diffuser(n)</span></td>
+                      <td><span class="dsl-help-code">Oracle(n, [a])</span> / <span
+                          class="dsl-help-code">Diffuser(n)</span></td>
                       <td>Generic Blocks</td>
                       <td>Oracle marking targets <span class="dsl-help-code">[a]</span> and Diffuser over <span
                           class="dsl-help-code">n</span> qubits.</td>
@@ -2035,7 +2146,8 @@
                     <li><span class="dsl-help-code">n</span> <strong>(Reserved)</strong>: Always represents the
                       <strong>total number of qubits</strong> of the composite gate (<span
                         class="dsl-help-code">QuantumCircuit(n)</span>). It cannot be used as a gate name or list
-                      parameter and is always requested when placing the gate on the grid.</li>
+                      parameter and is always requested when placing the gate on the grid.
+                    </li>
                     <li><span class="dsl-help-code">pi</span> <strong>(Reserved constant)</strong>: Mathematical
                       constant &pi; (supports expressions like <span class="dsl-help-code">pi/2</span>, <span
                         class="dsl-help-code">pi/4</span>).</li>
@@ -2058,7 +2170,8 @@
                   <p>Use the tabs below the expression box (<strong>Common</strong>, <strong>Control</strong>,
                     <strong>Basic Gates</strong>, <strong>Generic Gates</strong>) to click and insert valid tokens at
                     your cursor. <strong>Common</strong> automatically tracks your <em>Most Used</em> and
-                    <em>Recent</em> tokens.</p>
+                    <em>Recent</em> tokens.
+                  </p>
                 </div>
               </div>
 
@@ -2098,7 +2211,8 @@
                     &rarr; <span class="dsl-help-code">getH</span>, <span class="dsl-help-code">getM</span>), emits
                     each helper function once in topological order, and generates the final executable circuit call
                     <span class="dsl-help-code">circuit.append(getMyAlg(...), [...])</span> (with classical bits when
-                    measuring).</p>
+                    measuring).
+                  </p>
                 </div>
 
                 <div class="floating-help-card">
@@ -2121,8 +2235,8 @@
                       you can call it inside other expressions (e.g. <span
                         class="dsl-help-code">CustomGenericGate(n)</span> or <span
                         class="dsl-help-code">CustomGenericGate()</span>).</li>
-                    <li>The generated Python function is automatically named <span
-                        class="dsl-help-code">def get&#123;Name&#125;(...)</span>.</li>
+                    <li>The generated Python function is automatically named <span class="dsl-help-code">def
+                        get&#123;Name&#125;(...)</span>.</li>
                     <li><span class="dsl-help-code">n</span> is a <strong>reserved keyword</strong> for the number of
                       qubits and cannot be used as a gate name or as a list variable (<span
                         class="dsl-help-code">[n]</span>).</li>
@@ -2165,7 +2279,8 @@
     <div class="modal-content" style="max-width: 540px;" cdkDrag>
       <div class="modal-header drag-handle" cdkDragHandle title="Drag to move">
         <div style="display: flex; justify-content: center; align-items: center; position: relative;">
-          <h2 class="title-modal">{{ editingPlacedGateContext ? 'Edit Gate on Grid: ' : 'Configure Gate: ' }}{{ selectedDslGenericType }}</h2>
+          <h2 class="title-modal">{{ editingPlacedGateContext ? 'Edit Gate on Grid: ' : 'Configure Gate: ' }}{{
+            selectedDslGenericType }}</h2>
         </div>
         <button class="close"><i class="close-i" (click)="cancelDslPlacement()">&times;</i></button>
       </div>
@@ -2189,8 +2304,9 @@
             <div *ngSwitchCase="'qubits'" class="info-block" style="width: 93%; margin-bottom: 10px;">
               <label [attr.for]="'dslParam_' + param.name">{{ param.label }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
-                <input [id]="'dslParam_' + param.name" type="number" [min]="minPlacementQubits" [max]="maxPlacementQubits"
-                  [(ngModel)]="placementParamValues[param.name]" (ngModelChange)="onPlacementParamsChange()">
+                <input [id]="'dslParam_' + param.name" type="number" [min]="minPlacementQubits"
+                  [max]="maxPlacementQubits" [(ngModel)]="placementParamValues[param.name]"
+                  (ngModelChange)="onPlacementParamsChange()">
                 <small *ngIf="minPlacementQubits > 1"
                   style="color: #666; font-size: 11px; margin-top: 3px; display: block;">
                   Minimum {{ minPlacementQubits }} qubits required for {{ selectedDslGenericType ||
@@ -2199,8 +2315,10 @@
               </div>
             </div>
 
-            <div *ngSwitchCase="'subqubits'" class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
-              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+            <div *ngSwitchCase="'subqubits'" class="info-block"
+              style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
                 <input [id]="'dslParam_' + param.name" type="number" min="1" [max]="dslPlacementQubits"
                   [(ngModel)]="placementParamValues[param.name]" (ngModelChange)="onPlacementParamsChange()"
@@ -2211,14 +2329,17 @@
               </div>
             </div>
 
-            <div *ngSwitchCase="'qubit_list'" class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
-              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+            <div *ngSwitchCase="'qubit_list'" class="info-block"
+              style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
                 <input [id]="'dslParam_' + param.name" type="text" [(ngModel)]="placementParamValues[param.name]"
                   (ngModelChange)="onPlacementParamsChange()" placeholder="e.g. [0, 2]"
                   style="min-width: 0; width: 100%; box-sizing: border-box;">
                 <small style="color: #666; font-size: 11px; margin-top: 3px; display: block;">
-                  Target wires = <strong>{{ getQubitListDisplayFor(param.name) }}</strong> (indices in 0..{{ dslPlacementQubits - 1 }})
+                  Target wires = <strong>{{ getQubitListDisplayFor(param.name) }}</strong> (indices in 0..{{
+                  dslPlacementQubits - 1 }})
                 </small>
               </div>
             </div>
@@ -2232,12 +2353,14 @@
 
             <div *ngSwitchCase="'targets'" class="info-block"
               style="width: 93%; margin-bottom: 12px; align-items: flex-start;">
-              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
                 <input [id]="'dslParam_' + param.name" type="text" [(ngModel)]="placementParamValues[param.name]"
                   (ngModelChange)="onPlacementParamsChange()" placeholder="e.g. [2, 7] or [2]">
                 <small style="color: #666; font-size: 12px; margin-top: 4px; display: block;">
-                  Target(s) [{{ param.name }}] = <strong>{{ getTargetsDisplayFor(param.name) }}</strong> ({{ getTargetsCountFor(param.name) }}
+                  Target(s) [{{ param.name }}] = <strong>{{ getTargetsDisplayFor(param.name) }}</strong> ({{
+                  getTargetsCountFor(param.name) }}
                   state(s))
                 </small>
               </div>
@@ -2245,11 +2368,13 @@
 
             <div *ngSwitchCase="'iterations'" class="info-block"
               style="width: 93%; margin-bottom: 12px; align-items: flex-start;">
-              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
                 <input [id]="'dslParam_' + param.name" type="number" min="1" max="100"
                   [(ngModel)]="placementParamValues[param.name]">
-                <small *ngIf="hasPlacementTargetsAndIterations" style="color: #555; font-size: 12px; margin-top: 4px; display: block;">
+                <small *ngIf="hasPlacementTargetsAndIterations"
+                  style="color: #555; font-size: 12px; margin-top: 4px; display: block;">
                   Optimal iterations for {{ dslPlacementQubits }} qubits &amp; {{ placementTargetsCount }} target(s):
                   <a href="javascript:void(0)" (click)="applyOptimalIterationsFor(param.name)"
                     style="color: #008b95; font-weight: bold; text-decoration: underline; cursor: pointer;"
@@ -2260,11 +2385,12 @@
               </div>
             </div>
 
-            <div *ngSwitchCase="'angle'" class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
-              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+            <div *ngSwitchCase="'angle'" class="info-block"
+              style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
-                <input [id]="'dslParam_' + param.name" type="text"
-                  [(ngModel)]="placementParamValues[param.name]"
+                <input [id]="'dslParam_' + param.name" type="text" [(ngModel)]="placementParamValues[param.name]"
                   (ngModelChange)="onPlacementParamsChange()"
                   [placeholder]="(param.defaultValue || 'pi') + ' (e.g. pi or pi/2, pi/4)'"
                   style="min-width: 0; width: 100%; box-sizing: border-box;">
@@ -2278,13 +2404,15 @@
 
             <div *ngSwitchCase="'controls'" class="info-block"
               style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
-              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
                 <input [id]="'dslParam_' + param.name" type="text" [(ngModel)]="placementParamValues[param.name]"
                   (ngModelChange)="onPlacementParamsChange()" placeholder="e.g. [0] or [0, 1]"
                   style="min-width: 0; width: 100%; box-sizing: border-box;">
                 <small style="color: #666; font-size: 11px; margin-top: 3px; display: block;">
-                  Active controls = <strong>{{ getControlsDisplayFor(param.name) }}</strong> (indices in 0..{{ dslPlacementQubits - 1 }}, distinct from controlled qubit)
+                  Active controls = <strong>{{ getControlsDisplayFor(param.name) }}</strong> (indices in 0..{{
+                  dslPlacementQubits - 1 }}, distinct from controlled qubit)
                 </small>
               </div>
             </div>
@@ -2292,7 +2420,8 @@
             <div *ngSwitchCase="'controlled'" class="info-block" style="width: 93%; margin-bottom: 10px;">
               <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px;">{{ param.label }}:</label>
               <input [id]="'dslParam_' + param.name" type="number" min="0" [max]="dslPlacementQubits - 1"
-                [(ngModel)]="placementParamValues[param.name]" (ngModelChange)="onPlacementParamsChange()" style="min-width: 0; flex: 1;">
+                [(ngModel)]="placementParamValues[param.name]" (ngModelChange)="onPlacementParamsChange()"
+                style="min-width: 0; flex: 1;">
             </div>
 
             <div *ngSwitchCase="'order'" class="info-block" style="width: 93%; margin-bottom: 10px;">
@@ -2304,10 +2433,10 @@
             </div>
 
             <div *ngSwitchDefault class="info-block" style="width: 93%; margin-bottom: 10px; align-items: flex-start;">
-              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label }}:</label>
+              <label [attr.for]="'dslParam_' + param.name" style="min-width: 150px; margin-top: 6px;">{{ param.label
+                }}:</label>
               <div style="flex: 1; display: flex; flex-direction: column;">
-                <input [id]="'dslParam_' + param.name" type="text"
-                  [(ngModel)]="placementParamValues[param.name]"
+                <input [id]="'dslParam_' + param.name" type="text" [(ngModel)]="placementParamValues[param.name]"
                   (ngModelChange)="onPlacementParamsChange()"
                   [placeholder]="(param.defaultValue || param.name) + ' (single or comma-separated, e.g. 4, 2)'"
                   style="min-width: 0; width: 100%; box-sizing: border-box;">
@@ -2363,7 +2492,8 @@
         </div>
 
         <div class="create-actions" style="margin-top: 15px; margin-bottom: 5px;">
-          <button type="button" (click)="confirmDslGatePlacement()" class="save-btn">{{ editingPlacedGateContext ? 'Save changes' : 'Place gate' }}</button>
+          <button type="button" (click)="confirmDslGatePlacement()" class="save-btn">{{ editingPlacedGateContext ? 'Save
+            changes' : 'Place gate' }}</button>
           <button type="button" (click)="cancelDslPlacement()" class="cancel-btn">Cancel</button>
         </div>
 
@@ -2372,62 +2502,110 @@
   </div>
 
   <!-- Menú contextual (clic / clic derecho) sobre una puerta ya situada en el circuito -->
-  <div *ngIf="placedGateContextMenu.visible"
-    class="placed-gate-context-menu"
-    [style.left.px]="placedGateContextMenu.x"
-    [style.top.px]="placedGateContextMenu.y"
-    (click)="$event.stopPropagation()"
+  <div *ngIf="placedGateContextMenu.visible" class="placed-gate-context-menu" [style.left.px]="placedGateContextMenu.x"
+    [style.top.px]="placedGateContextMenu.y" (click)="$event.stopPropagation()"
     (contextmenu)="$event.preventDefault(); $event.stopPropagation()">
     <div class="placed-gate-menu-header">
       <span class="placed-gate-menu-name">{{ placedGateContextMenu.gateName }}</span>
-      <span class="placed-gate-menu-meta">Col {{ placedGateContextMenu.column }} · {{ placedGateContextMenu.qubitsLabel }}</span>
+      <span class="placed-gate-menu-meta">Col {{ placedGateContextMenu.column }} · {{ placedGateContextMenu.qubitsLabel
+        }}</span>
     </div>
     <button *ngIf="placedGateContextMenu.canEdit" type="button" class="placed-gate-menu-item edit"
       (click)="editPlacedGateFromMenu()">
       <i class="fas fa-edit"></i>
       <span>Edit gate</span>
     </button>
-    <button type="button" class="placed-gate-menu-item move"
-      (click)="startMovePlacedGateFromMenu()">
+    <button type="button" class="placed-gate-menu-item move" (click)="startMovePlacedGateFromMenu()">
       <i class="fas fa-arrows-alt"></i>
       <span>Move gate</span>
     </button>
-    <button type="button" class="placed-gate-menu-item duplicate"
-      (click)="startDuplicatePlacedGateFromMenu()">
+    <button type="button" class="placed-gate-menu-item duplicate" (click)="startDuplicatePlacedGateFromMenu()">
       <i class="fas fa-copy"></i>
       <span>Duplicate gate</span>
     </button>
-    <button type="button" class="placed-gate-menu-item split"
-      (click)="startSelectQubitsForPlacedGate()">
+    <button type="button" class="placed-gate-menu-item split" (click)="startSelectQubitsForPlacedGate()">
       <i class="fas fa-project-diagram"></i>
       <span>Select qubits</span>
     </button>
-    <button type="button" class="placed-gate-menu-item delete"
-      (click)="deletePlacedGateFromMenu()">
+    <button type="button" class="placed-gate-menu-item delete" (click)="deletePlacedGateFromMenu()">
       <i class="fas fa-trash-alt"></i>
       <span>Delete gate</span>
     </button>
   </div>
 
 </body>
+<!-- Tree section renderer: composite gates as expandable dependency trees, standalone/leaf gates as compact chips -->
+<ng-template #gateTreeSection let-gates let-prefix="prefix">
+  <ng-container *ngIf="getTreeSectionRoots(gates) as sectionRoots">
+    <ul class="gate-tree gate-tree-root" *ngIf="sectionRoots.length > 0">
+      <ng-container *ngFor="let g of sectionRoots">
+        <ng-container
+          *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: prefix + '/' + g.name, ancestors: [g.name], cyclic: false, isRoot: true }"></ng-container>
+      </ng-container>
+    </ul>
+    <ng-container *ngIf="getTreeSectionLeaves(gates) as sectionLeaves">
+      <div class="gate-tree-leaves-block" *ngIf="sectionLeaves.length > 0">
+        <div class="gate-tree-sublabel" *ngIf="sectionRoots.length > 0">
+          <span>{{ treeRootsOnly && !isPaletteFiltered ? 'Standalone' : 'Atomic' }}</span>
+          <span class="gate-tree-sublabel-count">{{ sectionLeaves.length }}</span>
+        </div>
+        <div class="gate-tree-leaves">
+          <button type="button" *ngFor="let leaf of sectionLeaves" class="gate-tree-leaf-chip"
+            [ngClass]="{'selected-gate': selectedGate === leaf, 'is-basic': leaf.isBasicGate, 'is-code': !leaf.isBasicGate && isGenericDslGate(leaf)}"
+            (click)="selectPaletteGate(leaf)" [title]="gateTooltip(leaf)">
+            <span class="gate-tree-chip-dot" aria-hidden="true"></span>
+            <span class="gate-tree-chip-name">{{ leaf.name }}</span>
+            <i *ngIf="leaf.name === 'M' && leaf.isBasicGate" class="fas fa-ruler gate-tree-chip-ruler"></i>
+            <span class="gate-tree-chip-qubits" *ngIf="!isGenericDslGate(leaf) && leaf.qubits">{{ leaf.qubits }}q</span>
+          </button>
+        </div>
+      </div>
+    </ng-container>
+  </ng-container>
+</ng-template>
+
 <!-- Recursive node for the gate palette tree view -->
-<ng-template #gateTreeNode let-g let-name="name" let-path="path" let-ancestors="ancestors" let-cyclic="cyclic">
-  <li class="gate-tree-node">
-    <div class="gate-tree-row" [ngClass]="{'selected-gate': g && selectedGate === g, 'unresolved': !g}"
-      (click)="g && selectPaletteGate(g)" [title]="g ? (g.description || g.name) : name + ' (not found in palette)'">
-      <span class="gate-tree-caret" *ngIf="g && !cyclic && hasGateTreeChildren(g); else noCaret"
-        (click)="toggleTreeNode(path, $event)">
-        <i class="fa" [ngClass]="isTreeNodeExpanded(path) ? 'fa-caret-down' : 'fa-caret-right'"></i>
-      </span>
-      <ng-template #noCaret><span class="gate-tree-caret"></span></ng-template>
+<ng-template #gateTreeNode let-g let-name="name" let-path="path" let-ancestors="ancestors" let-cyclic="cyclic"
+  let-isRoot="isRoot">
+  <li class="gate-tree-node" [class.is-root]="isRoot" [class.is-expanded]="g && !cyclic && isTreeNodeExpanded(path)">
+    <div class="gate-tree-row" [ngClass]="{
+        'is-root-row': isRoot,
+        'selected-gate': g && selectedGate === g,
+        'unresolved': !g,
+        'has-children': g && !cyclic && hasGateTreeChildren(g),
+        'kind-composite': getGateTreeKind(g) === 'composite',
+        'kind-code': getGateTreeKind(g) === 'code',
+        'kind-basic': getGateTreeKind(g) === 'basic',
+        'kind-user': getGateTreeKind(g) === 'user'
+      }" (click)="g && selectPaletteGate(g)"
+      (dblclick)="g && !cyclic && hasGateTreeChildren(g) && toggleTreeNode(path, $event)"
+      [title]="g ? gateTooltip(g) : name + ' (not found in palette)'">
+      <button type="button" class="gate-tree-caret" *ngIf="g && !cyclic && hasGateTreeChildren(g); else noCaret"
+        (click)="toggleTreeNode(path, $event)" [attr.aria-expanded]="isTreeNodeExpanded(path)"
+        [title]="isTreeNodeExpanded(path) ? 'Collapse dependencies' : 'Expand dependencies'">
+        <i class="fa fa-chevron-right gate-tree-caret-icon" [class.expanded]="isTreeNodeExpanded(path)"></i>
+      </button>
+      <ng-template #noCaret>
+        <span class="gate-tree-kind-dot" aria-hidden="true"></span>
+      </ng-template>
       <span class="gate-tree-name">{{ name }}</span>
       <i *ngIf="cyclic" class="fa fa-redo gate-tree-cyclic" title="Recursive reference"></i>
-      <span class="gate-tree-qubits" *ngIf="g && !g.isDslGeneric">{{ g.qubits }}q</span>
+      <span class="gate-tree-meta">
+        <span class="gate-tree-dep-badge" *ngIf="g && !cyclic && hasGateTreeChildren(g)"
+          [title]="getGateChildCount(g) + ' direct sub-gates'">
+          <i class="fa fa-code-branch"></i> {{ getGateChildCount(g) }}
+        </span>
+        <span class="gate-tree-kind-tag"
+          *ngIf="!isRoot && g && !hasGateTreeChildren(g) && (g.isBasicGate || isGenericDslGate(g))">
+          {{ g.isBasicGate ? 'basic' : 'code' }}
+        </span>
+        <span class="gate-tree-qubits" *ngIf="g && !isGenericDslGate(g) && g.qubits">{{ g.qubits }}q</span>
+      </span>
     </div>
-    <ul class="gate-tree" *ngIf="g && !cyclic && isTreeNodeExpanded(path)">
+    <ul class="gate-tree gate-tree-children" *ngIf="g && !cyclic && isTreeNodeExpanded(path)">
       <ng-container *ngFor="let c of getGateTreeChildren(g, ancestors)">
         <ng-container
-          *ngTemplateOutlet="gateTreeNode; context: { $implicit: c.gate, name: c.name, path: path + '/' + c.name, ancestors: ancestors.concat([c.name]), cyclic: c.cyclic }"></ng-container>
+          *ngTemplateOutlet="gateTreeNode; context: { $implicit: c.gate, name: c.name, path: path + '/' + c.name, ancestors: ancestors.concat([c.name]), cyclic: c.cyclic, isRoot: false }"></ng-container>
       </ng-container>
     </ul>
   </li>
