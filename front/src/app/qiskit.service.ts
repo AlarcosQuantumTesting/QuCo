@@ -19,6 +19,10 @@ export class QiskitService {
     code.isFunction = (gate as any).isFunction ?? ((gate.code || '').includes('def ') || Boolean(gate.isDslGeneric));
     code.isGeneric = Boolean(gate.isGeneric ?? gate.isDslGeneric ?? false);
     code.type = gate.type || (code.isGeneric ? 'generic' : 'custom');
+    if (gate.isDslGeneric || code.type === 'generic') {
+      code.dslExpression = (gate.dslExpression || '').trim();
+    }
+    code.createdBy = gate.createdBy || localStorage.getItem('gateAuthor') || localStorage.getItem('userEmail') || undefined;
     return this.client.post<any>(environment.tp3Url + 'qiskit/saveCode', code);
   }
 
@@ -35,6 +39,9 @@ export class QiskitService {
   }
 
   saveCode(qiskitCode: QiskitCode) {
+    if (!qiskitCode.createdBy) {
+      qiskitCode.createdBy = localStorage.getItem('gateAuthor') || localStorage.getItem('userEmail') || undefined;
+    }
     return this.client.post<any>(environment.tp3Url + 'qiskit/saveCode', qiskitCode);
   }
 

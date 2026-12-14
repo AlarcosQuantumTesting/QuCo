@@ -16,6 +16,7 @@ import { ProjectService } from '../project.service';
 import { QuantumDslService, DslGateTemplate } from './dsl/quantum-dsl.service';
 import { RESERVED_QUBITS_VAR } from './dsl/quantum-dsl.engine';
 import { GateParamSpec } from './dsl/quantum-dsl.model';
+import { QuantumDslParser } from './dsl/quantum-dsl.parser';
 
 interface QProgramExpression { name: string; expr: string; description: string; type: string; }
 interface QProgram { id: string; qubits: number; expressions: QProgramExpression[]; shots: number; generator: any; qcodes: { platform: string, code: string }[]; qCircuit: any; }
@@ -58,6 +59,215 @@ export class CircuitEditorComponent {
 
   // Temporal gates (stored exclusively in localStorage, not in database)
   temporalGates: EdGate[] = [];
+
+  // Show/hide state of the gate palette sections (persisted in localStorage)
+  collapsedGateSections: { [key: string]: boolean } = (() => {
+    try { return JSON.parse(localStorage.getItem('collapsedGateSections') || '{}'); } catch { return {}; }
+  })();
+
+  toggleGateSection(key: string): void {
+    this.collapsedGateSections[key] = !this.collapsedGateSections[key];
+    localStorage.setItem('collapsedGateSections', JSON.stringify(this.collapsedGateSections));
+  }
+
+  // ---- Gate author (stored as createdBy; remembered in localStorage) ----
+  static readonly GATE_AUTHOR_KEY = 'gateAuthor';
+  gateAuthor: string = localStorage.getItem(CircuitEditorComponent.GATE_AUTHOR_KEY)
+    || localStorage.getItem('userEmail') || '';
+  /** Author of the generic gate being edited; the backend keeps it, so the field is read-only. */
+  dslEditingCreator: string | null = null;
+
+  onGateAuthorChange(value: string): void {
+    this.gateAuthor = value;
+    const clean = (value || '').trim();
+    if (clean) {
+      localStorage.setItem(CircuitEditorComponent.GATE_AUTHOR_KEY, clean);
+    } else {
+      localStorage.removeItem(CircuitEditorComponent.GATE_AUTHOR_KEY);
+    }
+  }
+
+  // ---- Gate palette search and creator filter ----
+  /** Free text matched against gate name and description (all sections). */
+  paletteSearch: string = '';
+  /** '' = all creators, '__mine__' = current user, '__none__' = unknown creator, otherwise an email. */
+  paletteCreatorFilter: string = '';
+
+  /** Distinct creators of the user-created gates (concrete and generic), sorted. */
+  get paletteCreators(): string[] {
+    return this.distinctCreators([...this.userOnlyCustomizedGates, ...this.dslGenericGates]);
+  }
+
+  get isPaletteFiltered(): boolean {
+    return !!this.paletteSearch.trim() || !!this.paletteCreatorFilter;
+  }
+
+  clearPaletteFilters(): void {
+    this.paletteSearch = '';
+    this.paletteCreatorFilter = '';
+  }
+
+  private matchesPaletteSearch(g: EdGate): boolean {
+    const q = this.paletteSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (g.name || '').toLowerCase().includes(q)
+      || (g.description || '').toLowerCase().includes(q)
+      || (g.createdBy || '').toLowerCase().includes(q);
+  }
+
+  /** The creator filter only applies to user-created gates; built-in basic gates and local temporal gates have no creator. */
+  private matchesPaletteCreator(g: EdGate): boolean {
+    return this.matchesCreatorFilter(g, this.paletteCreatorFilter);
+  }
+
+  /** Same filter values as the palette: '' all, '__mine__', '__none__' or an email. */
+  private matchesCreatorFilter(g: EdGate, f: string): boolean {
+    if (!f) return true;
+    const creator = (g.createdBy || '').toLowerCase();
+    if (f === '__mine__') {
+      const mine = [this.userEmail, this.gateAuthor].map(x => (x || '').trim().toLowerCase()).filter(Boolean);
+      return mine.includes(creator);
+    }
+    if (f === '__none__') return !creator;
+    return creator === f.toLowerCase();
+  }
+
+  get paletteUserGates(): EdGate[] {
+    return this.userOnlyCustomizedGates.filter(g => this.matchesPaletteSearch(g) && this.matchesPaletteCreator(g));
+  }
+
+  get paletteBasicGates(): EdGate[] {
+    return this.basicGates.filter(g => this.matchesPaletteSearch(g));
+  }
+
+  get paletteGenericGates(): EdGate[] {
+    return this.dslGenericGates.filter(g => this.matchesPaletteSearch(g) && this.matchesPaletteCreator(g));
+  }
+
+  get paletteTemporalGates(): EdGate[] {
+    return this.temporalGates.filter(g => this.matchesPaletteSearch(g));
+  }
+
+  // ---- Creator filter in the "Manage gates" dialogs ----
+  manageUserGatesCreatorFilter: string = '';
+  manageGenericGatesCreatorFilter: string = '';
+
+  get userGatesCreators(): string[] {
+    return this.distinctCreators(this.userOnlyCustomizedGates);
+  }
+
+  get genericGatesCreators(): string[] {
+    return this.distinctCreators(this.dslGenericGates);
+  }
+
+  get manageUserGatesList(): EdGate[] {
+    return this.userOnlyCustomizedGates.filter(g => this.matchesCreatorFilter(g, this.manageUserGatesCreatorFilter));
+  }
+
+  get manageGenericGatesList(): EdGate[] {
+    return this.dslGenericGates.filter(g => this.matchesCreatorFilter(g, this.manageGenericGatesCreatorFilter));
+  }
+
+  private distinctCreators(gates: EdGate[]): string[] {
+    const set = new Set<string>();
+    for (const g of gates) {
+      if (g.createdBy) set.add(g.createdBy);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  gateTooltip(g: EdGate): string {
+    const base = g.description || g.name || '';
+    return g.createdBy ? `${base}\nCreated by: ${g.createdBy}` : base;
+  }
+
+  // ---- Gate palette view mode: 'buttons' (default) or 'tree' ----
+  gatePaletteView: 'buttons' | 'tree' =
+    localStorage.getItem('gatePaletteView') === 'tree' ? 'tree' : 'buttons';
+
+  /** Expanded tree nodes, keyed by their path (e.g. "generic/Grover/Oracle"). */
+  expandedTreeNodes = new Set<string>();
+
+  private gateChildrenCache = new Map<string, string[]>();
+
+  setGatePaletteView(view: 'buttons' | 'tree'): void {
+    this.gatePaletteView = view;
+    localStorage.setItem('gatePaletteView', view);
+  }
+
+  isTreeNodeExpanded(path: string): boolean {
+    return this.expandedTreeNodes.has(path);
+  }
+
+  toggleTreeNode(path: string, event?: Event): void {
+    event?.stopPropagation();
+    if (this.expandedTreeNodes.has(path)) {
+      this.expandedTreeNodes.delete(path);
+    } else {
+      this.expandedTreeNodes.add(path);
+    }
+  }
+
+  /** Names of the gates invoked in a gate's DSL expression, in order of first appearance. */
+  private getGateChildNames(gate: EdGate): string[] {
+    const expr = (gate.dslExpression || '').trim();
+    if (!expr) return [];
+    const cacheKey = (gate.name || '') + '\u0000' + expr;
+    const cached = this.gateChildrenCache.get(cacheKey);
+    if (cached) return cached;
+
+    const names: string[] = [];
+    const visit = (node: any): void => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) { node.forEach(visit); return; }
+      if (node.type === 'CALL' && typeof node.name === 'string' && !names.includes(node.name)) {
+        names.push(node.name);
+      }
+      Object.values(node).forEach(visit);
+    };
+    try {
+      visit(new QuantumDslParser(expr).parse());
+    } catch {
+      // Unparseable expression: show the gate as a leaf
+    }
+    this.gateChildrenCache.set(cacheKey, names);
+    return names;
+  }
+
+  private findPaletteGateByName(name: string): EdGate | undefined {
+    const clean = (name || '').toLowerCase();
+    const all = [...this.getAllDbGates(), ...(this.temporalGates || [])];
+    return all.find(g => (g.name || '').toLowerCase() === clean);
+  }
+
+  /**
+   * Sub-gates of a gate in the tree. `ancestors` holds the names on the path so that
+   * recursive definitions do not expand forever.
+   */
+  getGateTreeChildren(gate: EdGate, ancestors: string[]): { name: string; gate?: EdGate; cyclic: boolean }[] {
+    return this.getGateChildNames(gate).map(name => {
+      const child = this.findPaletteGateByName(name);
+      const cyclic = ancestors.some(a => a.toLowerCase() === name.toLowerCase());
+      return { name, gate: child, cyclic };
+    });
+  }
+
+  hasGateTreeChildren(gate: EdGate): boolean {
+    return this.getGateChildNames(gate).length > 0;
+  }
+
+  /** Selects a gate from the tree using the same behaviour as its palette button. */
+  selectPaletteGate(gate: EdGate): void {
+    if ((gate as any).isTemporal) {
+      this.selectTemporalGate(gate);
+    } else if (gate.isBasicGate) {
+      this.selectBasicGate(gate);
+    } else if (this.isGenericDslGate(gate)) {
+      this.selectDslGenericGate(gate);
+    } else {
+      this.selectGate(gate);
+    }
+  }
   saveAsTemporalGate: boolean = false;
   temporalGateName: string = '';
   temporalGatesModal: boolean = false;
@@ -220,6 +430,10 @@ export class CircuitEditorComponent {
           edGate.isGeneric = Boolean(g.isGeneric ?? g.generic ?? g.isDslGeneric ?? false);
           (edGate as any).isFunction = g.function ?? g.isFunction;
           edGate.type = g.type || (isBasic ? 'genericBasic' : (edGate.isGeneric ? 'generic' : 'custom'));
+          edGate.createdBy = g.createdBy || undefined;
+          if (g.dslExpression && String(g.dslExpression).trim()) {
+            edGate.dslExpression = String(g.dslExpression).trim();
+          }
 
           if (isBasic) {
             edGate.isGeneric = true;
@@ -322,6 +536,8 @@ export class CircuitEditorComponent {
     const allDbGates = this.getAllDbGates();
     const storedMap = this.loadStoredDslExpressions();
     for (const dg of this.dslGenericGates) {
+      // The expression stored in the database wins over the local cache and decompilation
+      if (dg.dslExpression && dg.dslExpression.trim()) continue;
       const stored = dg.name ? storedMap[dg.name] : '';
       if (stored && stored.trim()) {
         dg.dslExpression = stored.trim();
@@ -1494,6 +1710,10 @@ export class CircuitEditorComponent {
     if (!this.circuit) return;
 
     let idCircuit: string;
+    const isUpdate = this.applyChanges === true;
+    const projectCreatedBy = (isUpdate && this.projectCreator)
+      ? this.projectCreator
+      : ((this.gateAuthor || '').trim() || this.userEmail || '');
 
     if (this.applyChanges === true) {
       idCircuit = this.selectedProjectId;
@@ -1532,7 +1752,8 @@ export class CircuitEditorComponent {
       columns: this.circuit.columns,
       qubitsCount: this.circuit.qubits.length,
       gateRegistry: this.gateRegistry,
-      qubitsConfigName: this.selectedQubitsConfigurationName
+      qubitsConfigName: this.selectedQubitsConfigurationName,
+      createdBy: projectCreatedBy || undefined
     };
 
     const serializedState = JSON.stringify(editorState);
@@ -1583,6 +1804,7 @@ export class CircuitEditorComponent {
       name: this.circuitName,
       qProgram: qProgram,
       userEmail: this.userEmail,
+      createdBy: projectCreatedBy || undefined,
 
       mutantCycles: [],
       testSuite: null,
@@ -1599,6 +1821,7 @@ export class CircuitEditorComponent {
     this.projectService.saveProject(finalPayload).subscribe({
       next: () => {
         this.selectedProjectId = idCircuit;
+        this.projectCreator = projectCreatedBy || null;
         this.lastSavedCircuitState = this.captureCircuitState();
         this.isCircuitModified = false;
 
@@ -1727,6 +1950,7 @@ export class CircuitEditorComponent {
     if (match && match[1]) {
       try {
         const editorState = JSON.parse(match[1]);
+        this.projectCreator = editorState.createdBy || null;
 
         const stateToSave = JSON.stringify({
           columns: editorState.columns,
@@ -1764,7 +1988,9 @@ export class CircuitEditorComponent {
               this.code = fullCode.replace(stateRegex, '').trim();
 
               this.saveState();
-              this.mensajeTemporal2 = `Project "${project.name}" loaded!`;
+              this.mensajeTemporal2 = this.projectCreator
+                ? `Project "${project.name}" (by ${this.projectCreator}) loaded!`
+                : `Project "${project.name}" loaded!`;
               setTimeout(() => this.mensajeTemporal2 = '', 2000);
             },
             error: (err) => {
@@ -1833,6 +2059,7 @@ export class CircuitEditorComponent {
 
         this.showDeleteProjectModal = false;
         this.selectedProjectId = '';
+        this.projectCreator = null;
         this.circuitName = '';
         this.lastSavedCircuitState = '';
         this.isCircuitModified = false;
@@ -1856,6 +2083,8 @@ export class CircuitEditorComponent {
   }
 
   applyChanges: boolean = false;
+  /** Creator of the currently loaded/saved project (kept on Update). */
+  projectCreator: string | null = null;
 
   openApplyChangesModal() {
     this.showApplyChangesModal = true;
@@ -1945,6 +2174,7 @@ export class CircuitEditorComponent {
   }
 
   openDslModal() {
+    this.dslEditingCreator = null;
     this.mostrarModalDsl = true;
     this.showDslInlineHelp = false;
     this.dslEditorTab = 'dsl';
@@ -2219,6 +2449,70 @@ export class CircuitEditorComponent {
     }
   }
 
+  /**
+   * Tab in the Python code box inserts 4 spaces instead of moving the focus.
+   * With several lines selected, Tab indents them and Shift+Tab removes up to 4 leading spaces.
+   */
+  onPythonCodeTab(event: KeyboardEvent): void {
+    if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    const ta = event.target as HTMLTextAreaElement;
+    const value = ta.value;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const INDENT = '    ';
+
+    let newValue: string;
+    let newStart: number;
+    let newEnd: number;
+
+    const multiLine = value.substring(start, end).includes('\n');
+    if (!event.shiftKey && !multiLine) {
+      newValue = value.substring(0, start) + INDENT + value.substring(end);
+      newStart = newEnd = start + INDENT.length;
+    } else {
+      // Work on whole lines touched by the selection
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const block = value.substring(lineStart, end);
+      const lines = block.split('\n');
+      let firstDelta = 0;
+      let totalDelta = 0;
+      const changed = lines.map((line, i) => {
+        if (event.shiftKey) {
+          const removed = line.match(/^ {1,4}/)?.[0].length ?? (line.startsWith('\t') ? 1 : 0);
+          if (i === 0) firstDelta = -Math.min(removed, start - lineStart);
+          totalDelta -= removed;
+          return line.substring(removed);
+        }
+        if (i === 0) firstDelta = INDENT.length;
+        totalDelta += INDENT.length;
+        return INDENT + line;
+      });
+      newValue = value.substring(0, lineStart) + changed.join('\n') + value.substring(end);
+      newStart = Math.max(lineStart, start + firstDelta);
+      newEnd = Math.max(newStart, end + totalDelta);
+    }
+
+    ta.value = newValue;
+    ta.setSelectionRange(newStart, newEnd);
+    this.newDslGateCode = newValue;
+    this.onDslCodeChange();
+  }
+
+  /** Double-click on the empty Python code box of "Create generic gate" inserts a skeleton function. */
+  insertGenericGateCodeSkeleton(): void {
+    if ((this.newDslGateCode || '').trim()) return;
+    const raw = (this.newDslGateName || '').trim();
+    const safe = raw.replace(/[^A-Za-z0-9_]/g, '_') || 'NAME';
+    const label = raw || 'X';
+    this.newDslGateCode =
+      `def get${safe}(n=4) :\n` +
+      `    U = QuantumCircuit(n, name="${label.replace(/"/g, '\\"')}")\n` +
+      `    # Write the code here\n` +
+      `    return U.to_gate()\n`;
+    this.onDslCodeChange();
+  }
+
   onDslCodeChange() {
     if (this.isSyncingDsl) return;
     this.isSyncingDsl = true;
@@ -2399,6 +2693,7 @@ export class CircuitEditorComponent {
     edGate.isGeneric = true;
     edGate.isDslGeneric = true;
     edGate.type = 'generic';
+    edGate.createdBy = (this.dslEditingCreator || this.gateAuthor || '').trim() || undefined;
     edGate.dslType = cleanName;
     edGate.dslExpression = this.newDslGateExpression;
     (edGate as any).isFunction = true;
@@ -2452,6 +2747,7 @@ export class CircuitEditorComponent {
     this.refreshDslTemplates();
     this.selectedDslTemplateId = 'custom';
     this.newDslGateName = gate.name || 'CustomGate';
+    this.dslEditingCreator = gate.createdBy || null;
     this.newDslGateDesc = gate.description || '';
     this.newDslGateCode = gate.code || '';
     const decomp = this.dslService.decompilePythonToDsl(gate.code || '', this.getAllDbGates());

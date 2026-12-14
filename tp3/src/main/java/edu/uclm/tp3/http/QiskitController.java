@@ -115,7 +115,30 @@ public class QiskitController {
 			code.setType(code.isGeneric() ? "generic" : "custom");
 		}
 
+		Optional<QiskitCode> existing = this.qiskitCodeDao.findById(code.getName());
+
+		// DSL expression: an explicit value (even empty) replaces it; if absent, keep the stored one
+		if (info.containsKey("dslExpression")) {
+			Object expr = info.get("dslExpression");
+			String exprStr = expr != null ? expr.toString().trim() : "";
+			code.setDslExpression(exprStr.isEmpty() ? null : exprStr);
+		} else {
+			existing.ifPresent(e -> code.setDslExpression(e.getDslExpression()));
+		}
+
+		// Creator: the original creator is kept when the gate is edited
+		if (existing.isPresent() && existing.get().getCreatedBy() != null && !existing.get().getCreatedBy().isBlank()) {
+			code.setCreatedBy(existing.get().getCreatedBy());
+		} else if (info.get("createdBy") != null && !info.get("createdBy").toString().isBlank()) {
+			code.setCreatedBy(info.get("createdBy").toString().trim());
+		}
+
 		return this.qiskitCodeDao.save(code);
+	}
+
+	@GetMapping("/getGatesByCreator")
+	public List<QiskitCode> getGatesByCreator(@org.springframework.web.bind.annotation.RequestParam String email) {
+		return this.qiskitCodeDao.findByCreatedByIgnoreCase(email);
 	}
 
 	@SuppressWarnings("unchecked")

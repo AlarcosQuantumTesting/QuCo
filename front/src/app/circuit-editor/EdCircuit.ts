@@ -79,6 +79,7 @@ export class EdGate {
     type?: string;
     dslType?: string;
     dslExpression?: string;
+    createdBy?: string;
     dslParams?: any;
     specifiedFields?: string[];
 
@@ -108,6 +109,7 @@ export class EdGate {
         gateCopy.isTemporal = this.isTemporal;
         gateCopy.isBasicGate = this.isBasicGate;
         gateCopy.type = this.type;
+        gateCopy.createdBy = this.createdBy;
         gateCopy.dslType = this.dslType;
         gateCopy.dslExpression = this.dslExpression;
         gateCopy.dslParams = this.dslParams ? JSON.parse(JSON.stringify(this.dslParams)) : undefined;

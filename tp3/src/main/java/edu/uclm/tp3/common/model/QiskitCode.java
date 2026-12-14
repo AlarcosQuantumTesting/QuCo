@@ -17,6 +17,12 @@ public class QiskitCode {
     private boolean isGeneric;
     @Column(length = 50)
     private String type;
+    /** DSL expression of generic gates (source of truth for their composition). */
+    @Column(name = "dsl_expression", columnDefinition = "TEXT")
+    private String dslExpression;
+    /** Email of the user who created the gate (null for built-in or legacy gates). */
+    @Column(name = "created_by", length = 255)
+    private String createdBy;
     
     public String getName() {
         return name;
@@ -67,5 +73,21 @@ public class QiskitCode {
 
     public void setQubits(Integer qubits) {
         this.qubits = qubits;
+    }
+
+    public String getDslExpression() {
+        return dslExpression;
+    }
+
+    public void setDslExpression(String dslExpression) {
+        this.dslExpression = dslExpression;
+    }
+
+    public String getCreatedBy() {
+        return createdBy;
+    }
+
+    public void setCreatedBy(String createdBy) {
+        this.createdBy = createdBy;
     }
 }

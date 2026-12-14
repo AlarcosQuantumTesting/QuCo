@@ -102,10 +102,40 @@
                             <button (click)="gatesModal = true" title="See gates" class="btn-toggle-createExp" style="cursor: pointer;"><i class="fa fa-edit" style="cursor: pointer;"></i></button>
                           </div>
                         </div> -->
+          <div class="gate-view-toggle" role="group" aria-label="Gate palette view">
+            <button type="button" [class.active]="gatePaletteView === 'buttons'" (click)="setGatePaletteView('buttons')"
+              title="Show gates as buttons">
+              <i class="fa fa-th"></i> Buttons
+            </button>
+            <button type="button" [class.active]="gatePaletteView === 'tree'" (click)="setGatePaletteView('tree')"
+              title="Show gates as a tree (generic gates expand into the gates they use)">
+              <i class="fa fa-sitemap"></i> Tree
+            </button>
+          </div>
+          <div class="gate-palette-filters">
+            <div class="gate-palette-search">
+              <i class="fa fa-search"></i>
+              <input type="text" [(ngModel)]="paletteSearch" placeholder="Search gates..."
+                title="Search by name, description or creator">
+            </div>
+            <select [(ngModel)]="paletteCreatorFilter"
+              title="Filter user and generic gates by creator (basic and temporal gates are not affected)">
+              <option value="">All creators</option>
+              <option value="__mine__" [disabled]="!userEmail">My gates</option>
+              <option value="__none__">Unknown creator</option>
+              <option *ngFor="let c of paletteCreators" [value]="c">{{ c }}</option>
+            </select>
+            <button type="button" class="gate-palette-clear" *ngIf="isPaletteFiltered" (click)="clearPaletteFilters()"
+              title="Clear search and filter"><i class="fa fa-times"></i></button>
+          </div>
           <div class="gates-container">
             <div class="gates-section">
               <div class="gate-category-title">
-                <span>User concrete gates</span>
+                <span class="gate-section-toggle" (click)="toggleGateSection('user')"
+                  [title]="collapsedGateSections['user'] ? 'Show user concrete gates' : 'Hide user concrete gates'">
+                  <i class="fa" [ngClass]="collapsedGateSections['user'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
+                  User concrete gates
+                </span>
                 <div class="gate-title-actions">
                   <button (click)="gatesModal = true" title="Manage user concrete gates" class="btn-toggle-createExp">
                     <i class="fa fa-edit"></i>
@@ -115,38 +145,69 @@
                   </button>
                 </div>
               </div>
-              <div *ngIf="userOnlyCustomizedGates.length === 0" class="no-user-gates">
-                No user gates yet
+              <ng-container *ngIf="!collapsedGateSections['user']">
+              <div *ngIf="paletteUserGates.length === 0" class="no-user-gates">
+                {{ isPaletteFiltered ? 'No matching gates' : 'No user gates yet' }}
               </div>
-              <div class="gate-buttons" *ngIf="userOnlyCustomizedGates.length > 0">
-                <button *ngFor="let cg of userOnlyCustomizedGates" (click)="selectGate(cg)"
-                  [ngClass]="{'selected-gate': selectedGate === cg}" class="gate-btn">
+              <ng-container *ngIf="gatePaletteView === 'tree' && paletteUserGates.length > 0">
+                <ul class="gate-tree">
+                  <ng-container *ngFor="let g of paletteUserGates">
+                    <ng-container
+                      *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: 'user/' + g.name, ancestors: [g.name], cyclic: false }"></ng-container>
+                  </ng-container>
+                </ul>
+              </ng-container>
+              <div class="gate-buttons" *ngIf="paletteUserGates.length > 0 && gatePaletteView === 'buttons'">
+                <button *ngFor="let cg of paletteUserGates" (click)="selectGate(cg)"
+                  [ngClass]="{'selected-gate': selectedGate === cg}" class="gate-btn" [title]="gateTooltip(cg)">
                   {{ cg.name }}
                 </button>
               </div>
+              </ng-container>
             </div>
 
             <div class="gates-section">
               <div class="gate-category-title">
-                <span>Basic gates</span>
+                <span class="gate-section-toggle" (click)="toggleGateSection('basic')"
+                  [title]="collapsedGateSections['basic'] ? 'Show basic gates' : 'Hide basic gates'">
+                  <i class="fa" [ngClass]="collapsedGateSections['basic'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
+                  Basic gates
+                </span>
                 <div class="gate-title-actions">
                   <button (click)="openBasicGatesModal()" title="See basic gates" class="btn-toggle-createExp">
                     <i class="fa fa-edit"></i>
                   </button>
                 </div>
               </div>
-              <div class="gate-buttons">
-                <button *ngFor="let bg of basicGates" (click)="selectBasicGate(bg)" class="gate-btn"
+              <ng-container *ngIf="!collapsedGateSections['basic']">
+              <div *ngIf="paletteBasicGates.length === 0" class="no-user-gates">
+                {{ isPaletteFiltered ? 'No matching gates' : 'No basic gates loaded' }}
+              </div>
+              <ng-container *ngIf="gatePaletteView === 'tree' && paletteBasicGates.length > 0">
+                <ul class="gate-tree">
+                  <ng-container *ngFor="let g of paletteBasicGates">
+                    <ng-container
+                      *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: 'basic/' + g.name, ancestors: [g.name], cyclic: false }"></ng-container>
+                  </ng-container>
+                </ul>
+              </ng-container>
+              <div class="gate-buttons" *ngIf="gatePaletteView === 'buttons'">
+                <button *ngFor="let bg of paletteBasicGates" (click)="selectBasicGate(bg)" class="gate-btn"
                   [ngClass]="{'selected-gate': selectedGate === bg, 'measurement-btn': bg.name === 'M'}"
-                  [title]="bg.description || bg.name">
+                  [title]="gateTooltip(bg)">
                   {{ bg.name }} <i *ngIf="bg.name === 'M'" class="fas fa-ruler"></i>
                 </button>
               </div>
+              </ng-container>
             </div>
 
             <div class="gates-section">
               <div class="gate-category-title">
-                <span>Generic gates</span>
+                <span class="gate-section-toggle" (click)="toggleGateSection('generic')"
+                  [title]="collapsedGateSections['generic'] ? 'Show generic gates' : 'Hide generic gates'">
+                  <i class="fa" [ngClass]="collapsedGateSections['generic'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
+                  Generic gates
+                </span>
                 <div class="gate-title-actions">
                   <button (click)="openDslGatesManagerModal()" title="Manage generic gates"
                     class="btn-toggle-createExp">
@@ -157,20 +218,34 @@
                   </button>
                 </div>
               </div>
-              <div *ngIf="dslGenericGates.length === 0" class="no-user-gates">
-                No generic gates yet
+              <ng-container *ngIf="!collapsedGateSections['generic']">
+              <div *ngIf="paletteGenericGates.length === 0" class="no-user-gates">
+                {{ isPaletteFiltered ? 'No matching gates' : 'No generic gates yet' }}
               </div>
-              <div class="gate-buttons" *ngIf="dslGenericGates.length > 0">
-                <button *ngFor="let dg of dslGenericGates" (click)="selectDslGenericGate(dg)" class="gate-btn"
-                  [ngClass]="{'selected-gate': selectedGate === dg}" [title]="dg.description">
+              <ng-container *ngIf="gatePaletteView === 'tree' && paletteGenericGates.length > 0">
+                <ul class="gate-tree">
+                  <ng-container *ngFor="let g of paletteGenericGates">
+                    <ng-container
+                      *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: 'generic/' + g.name, ancestors: [g.name], cyclic: false }"></ng-container>
+                  </ng-container>
+                </ul>
+              </ng-container>
+              <div class="gate-buttons" *ngIf="paletteGenericGates.length > 0 && gatePaletteView === 'buttons'">
+                <button *ngFor="let dg of paletteGenericGates" (click)="selectDslGenericGate(dg)" class="gate-btn"
+                  [ngClass]="{'selected-gate': selectedGate === dg}" [title]="gateTooltip(dg)">
                   {{ dg.name }}
                 </button>
               </div>
+              </ng-container>
             </div>
 
             <div class="gates-section">
               <div class="gate-category-title">
-                <span>Temporal gates</span>
+                <span class="gate-section-toggle" (click)="toggleGateSection('temporal')"
+                  [title]="collapsedGateSections['temporal'] ? 'Show temporal gates' : 'Hide temporal gates'">
+                  <i class="fa" [ngClass]="collapsedGateSections['temporal'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
+                  Temporal gates
+                </span>
                 <div class="gate-title-actions">
                   <button (click)="openTemporalGatesManagerModal()" title="Manage temporal gates"
                     class="btn-toggle-createExp">
@@ -183,15 +258,25 @@
                   </button>
                 </div>
               </div>
-              <div *ngIf="temporalGates.length === 0" class="no-user-gates">
-                No temporal gates yet
+              <ng-container *ngIf="!collapsedGateSections['temporal']">
+              <div *ngIf="paletteTemporalGates.length === 0" class="no-user-gates">
+                {{ isPaletteFiltered ? 'No matching gates' : 'No temporal gates yet' }}
               </div>
-              <div class="gate-buttons" *ngIf="temporalGates.length > 0">
-                <button *ngFor="let tg of temporalGates" (click)="selectTemporalGate(tg)" class="gate-btn"
-                  [ngClass]="{'selected-gate': selectedGate === tg}" [title]="tg.description">
+              <ng-container *ngIf="gatePaletteView === 'tree' && paletteTemporalGates.length > 0">
+                <ul class="gate-tree">
+                  <ng-container *ngFor="let g of paletteTemporalGates">
+                    <ng-container
+                      *ngTemplateOutlet="gateTreeNode; context: { $implicit: g, name: g.name, path: 'temporal/' + g.name, ancestors: [g.name], cyclic: false }"></ng-container>
+                  </ng-container>
+                </ul>
+              </ng-container>
+              <div class="gate-buttons" *ngIf="paletteTemporalGates.length > 0 && gatePaletteView === 'buttons'">
+                <button *ngFor="let tg of paletteTemporalGates" (click)="selectTemporalGate(tg)" class="gate-btn"
+                  [ngClass]="{'selected-gate': selectedGate === tg}" [title]="gateTooltip(tg)">
                   {{ tg.name }}
                 </button>
               </div>
+              </ng-container>
             </div>
           </div>
         </div>
@@ -403,6 +488,12 @@
             (input)="gateDescriptionInput()" (focus)="gateDescriptionInput()" />
         </div>
 
+        <div class="info-block" style="justify-content: left; width: 93%; margin-bottom: 10px">
+          <label for="gateAuthor">Author:</label>
+          <input id="gateAuthor" placeholder="Your name (remembered for next gates)" type="text"
+            [ngModel]="gateAuthor" (ngModelChange)="onGateAuthorChange($event)" />
+        </div>
+
         <label style="justify-content: left; width: 93%; margin-bottom: 10px">
           <strong>Code:</strong>
         </label>
@@ -432,24 +523,36 @@
       <!-- Tabla de expresiones -->
       <div class="table-container-expressions">
         <span class="modal-gate-category-title" style="margin-top: 0;">User gates</span>
+        <div class="manage-creator-filter">
+          <label>Created by:</label>
+          <select [(ngModel)]="manageUserGatesCreatorFilter">
+            <option value="">All creators</option>
+            <option value="__mine__" [disabled]="!userEmail">My gates</option>
+            <option value="__none__">Unknown creator</option>
+            <option *ngFor="let c of userGatesCreators" [value]="c">{{ c }}</option>
+          </select>
+        </div>
         <table class="expressions-table">
           <thead>
             <tr>
               <th>Name</th>
               <th>Qubits</th>
               <th>Description</th>
+              <th>Created by</th>
               <th style="min-width: 100px;">Actions</th>
             </tr>
           </thead>
           <tbody>
-            <tr *ngIf="userOnlyCustomizedGates.length === 0">
-              <td colspan="4" style="text-align: center; color: gray; font-style: italic;">No user gates created yet.
+            <tr *ngIf="manageUserGatesList.length === 0">
+              <td colspan="5" style="text-align: center; color: gray; font-style: italic;">
+                {{ manageUserGatesCreatorFilter ? 'No user gates match this creator.' : 'No user gates created yet.' }}
               </td>
             </tr>
-            <tr *ngFor="let cg of userOnlyCustomizedGates; let i = index">
+            <tr *ngFor="let cg of manageUserGatesList; let i = index">
               <td>{{ cg.name }}</td>
               <td>{{ cg.qubits }}</td>
               <td>{{ cg.description }}</td>
+              <td class="created-by-cell">{{ cg.createdBy || '—' }}</td>
               <td>
                 <button class="update-btn" title="See code" (click)="codeShowGates(cg); ; copiarCodigoGate()"
                   style="margin-right: 10px;"><i class="fa fa-code"></i></button>
@@ -548,27 +651,38 @@
       <!-- Generic gates table -->
       <div class="table-container-expressions">
         <span class="modal-gate-category-title" style="margin-top: 0;">Generic Gates</span>
+        <div class="manage-creator-filter">
+          <label>Created by:</label>
+          <select [(ngModel)]="manageGenericGatesCreatorFilter">
+            <option value="">All creators</option>
+            <option value="__mine__" [disabled]="!userEmail">My gates</option>
+            <option value="__none__">Unknown creator</option>
+            <option *ngFor="let c of genericGatesCreators" [value]="c">{{ c }}</option>
+          </select>
+        </div>
         <table class="expressions-table">
           <thead>
             <tr>
               <th style="width: 15%;">Name</th>
-              <th style="width: 35%;">DSL Expression</th>
-              <th style="width: 30%;">Description</th>
+              <th style="width: 30%;">DSL Expression</th>
+              <th style="width: 22%;">Description</th>
+              <th style="width: 13%;">Created by</th>
               <th style="width: 20%; min-width: 130px; text-align: center;">Actions</th>
             </tr>
           </thead>
           <tbody>
-            <tr *ngIf="dslGenericGates.length === 0">
-              <td colspan="4" style="text-align: center; color: gray; font-style: italic; padding: 18px;">
-                No generic gates created yet. Click on the '+' icon in the palette to create one.
+            <tr *ngIf="manageGenericGatesList.length === 0">
+              <td colspan="5" style="text-align: center; color: gray; font-style: italic; padding: 18px;">
+                {{ manageGenericGatesCreatorFilter ? 'No generic gates match this creator.' : "No generic gates created yet. Click on the '+' icon in the palette to create one." }}
               </td>
             </tr>
-            <tr *ngFor="let dg of dslGenericGates; let i = index">
+            <tr *ngFor="let dg of manageGenericGatesList; let i = index">
               <td style="font-weight: 600;">{{ dg.name }}</td>
               <td>
                 <span class="dsl-table-badge" [title]="getGateDslExpression(dg)">{{ getGateDslExpression(dg) }}</span>
               </td>
               <td>{{ dg.description }}</td>
+              <td class="created-by-cell">{{ dg.createdBy || '—' }}</td>
               <td style="text-align: center;">
                 <button class="update-btn" title="See code" (click)="viewDslGateCode(dg); copiarCodigoGate()"
                   style="margin-right: 6px;">
@@ -1108,6 +1222,11 @@
             <i class="fa fa-check" aria-hidden="true"></i> Save
           </button>
         </div>
+        <h3 style="margin-top: 12px;">Author</h3>
+        <div class="input-button-row">
+          <input class="input-function" type="text" placeholder="Your name (remembered for next projects and gates)"
+            [ngModel]="gateAuthor" (ngModelChange)="onGateAuthorChange($event)">
+        </div>
         <div class="modal-buttons-function">
           <button class="btn-cancel" (click)="cancelarSaveModal()">
             <i class="fa fa-times" aria-hidden="true"></i> Cancel
@@ -1277,6 +1396,17 @@
               </label>
               <input id="dslGateDescInput" placeholder="Brief description of this generic gate's function..."
                 type="text" [(ngModel)]="newDslGateDesc" />
+            </div>
+
+            <div class="dsl-field-group full-width">
+              <label for="dslGateAuthorInput">
+                <i class="fas fa-user"></i> Author
+              </label>
+              <input *ngIf="!dslEditingCreator" id="dslGateAuthorInput" type="text"
+                placeholder="Your name (remembered for next gates)"
+                [ngModel]="gateAuthor" (ngModelChange)="onGateAuthorChange($event)" />
+              <input *ngIf="dslEditingCreator" id="dslGateAuthorInput" type="text" [value]="dslEditingCreator" disabled
+                title="The original author of the gate is kept when it is edited" />
             </div>
           </div>
 
@@ -1514,8 +1644,9 @@
             </div>
 
             <textarea id="dslPythonCode" class="template-code-create dsl-code-area dsl-full-code-area"
-              placeholder="def getMyGate(n = 4) : \n\tU = QuantumCircuit(n, name='MyGate')..."
-              [(ngModel)]="newDslGateCode" (ngModelChange)="onDslCodeChange()" spellcheck="false">
+              placeholder="Double-click here to insert this code template (NAME and X are replaced by the gate name):&#10;&#10;def getNAME(n=4) :&#10;    U = QuantumCircuit(n, name=&quot;X&quot;)&#10;    # Write the code here&#10;    return U.to_gate()"
+              [(ngModel)]="newDslGateCode" (ngModelChange)="onDslCodeChange()" (dblclick)="insertGenericGateCodeSkeleton()" (keydown)="onPythonCodeTab($event)"
+              spellcheck="false">
             </textarea>
           </div>
 
@@ -1939,8 +2070,8 @@
 
   <!-- Modal para configurar y colocar puerta genérica DSL en la cuadrícula -->
   <div class="modal" *ngIf="showDslPlacementModal" style="z-index: 1002">
-    <div class="modal-content" style="max-width: 540px;">
-      <div class="modal-header">
+    <div class="modal-content" style="max-width: 540px;" cdkDrag>
+      <div class="modal-header drag-handle" cdkDragHandle title="Drag to move">
         <div style="display: flex; justify-content: center; align-items: center; position: relative;">
           <h2 class="title-modal">Configure Gate: {{ selectedDslGenericType }}</h2>
         </div>
@@ -2146,3 +2277,25 @@
 
 
 </body>
+<!-- Recursive node for the gate palette tree view -->
+<ng-template #gateTreeNode let-g let-name="name" let-path="path" let-ancestors="ancestors" let-cyclic="cyclic">
+  <li class="gate-tree-node">
+    <div class="gate-tree-row" [ngClass]="{'selected-gate': g && selectedGate === g, 'unresolved': !g}"
+      (click)="g && selectPaletteGate(g)" [title]="g ? (g.description || g.name) : name + ' (not found in palette)'">
+      <span class="gate-tree-caret" *ngIf="g && !cyclic && hasGateTreeChildren(g); else noCaret"
+        (click)="toggleTreeNode(path, $event)">
+        <i class="fa" [ngClass]="isTreeNodeExpanded(path) ? 'fa-caret-down' : 'fa-caret-right'"></i>
+      </span>
+      <ng-template #noCaret><span class="gate-tree-caret"></span></ng-template>
+      <span class="gate-tree-name">{{ name }}</span>
+      <i *ngIf="cyclic" class="fa fa-redo gate-tree-cyclic" title="Recursive reference"></i>
+      <span class="gate-tree-qubits" *ngIf="g && !g.isDslGeneric">{{ g.qubits }}q</span>
+    </div>
+    <ul class="gate-tree" *ngIf="g && !cyclic && isTreeNodeExpanded(path)">
+      <ng-container *ngFor="let c of getGateTreeChildren(g, ancestors)">
+        <ng-container
+          *ngTemplateOutlet="gateTreeNode; context: { $implicit: c.gate, name: c.name, path: path + '/' + c.name, ancestors: ancestors.concat([c.name]), cyclic: c.cyclic }"></ng-container>
+      </ng-container>
+    </ul>
+  </li>
+</ng-template>
