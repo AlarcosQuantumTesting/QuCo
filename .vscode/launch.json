@@ -6,6 +6,13 @@
     "configurations": [
         {
             "type": "java",
+            "name": "AppTP3",
+            "request": "launch",
+            "mainClass": "edu.uclm.tp3.AppTP3",
+            "projectName": "edu.uclm-tp3"
+        },
+        {
+            "type": "java",
             "name": "ProxyAOtroApp",
             "request": "launch",
             "mainClass": "edu.uclm.proxy.ProxyAOtroApp",
